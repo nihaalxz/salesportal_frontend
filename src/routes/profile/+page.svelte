@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { formatDate } from '$lib/formatters/date';
+  import { formatDate, formatDateTime } from '$lib/formatters/date';
+  import { formatMoney } from '$lib/formatters/money';
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
@@ -7,7 +8,12 @@
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import { authState } from '$lib/auth/session';
   import { apiFetch, getAvatarUrl } from '$lib/api/client';
-  import { getDashboardSummary, getProfileTargetMetrics } from '$lib/features/dashboard/api/dashboard-api';
+  import {
+    getDashboardSummary,
+    getProfileTargetMetrics,
+    getProfileSalaryWallet,
+    type SalesmanSalaryWalletResponse
+  } from '$lib/features/dashboard/api/dashboard-api';
   import { 
     getProfitByService, 
     fetchSalesmanApplicationProfitList,
@@ -38,7 +44,11 @@
     CheckCircle2,
     Clock,
     RefreshCw,
-    Target
+    Target,
+    Wallet,
+    ArrowDownLeft,
+    ArrowUpRight,
+    Info
   } from 'lucide-svelte';
 
   // Profile image upload state
@@ -79,6 +89,31 @@
   let currentPage = $state(1);
   const itemsPerPage = 10;
 
+  // Salary Wallet & Statement state
+  let salaryWallet = $state<SalesmanSalaryWalletResponse | null>(null);
+  let isLoadingSalary = $state(false);
+  let salaryError = $state('');
+  let salaryFilterMonth = $state('');
+  let salaryFilterYear = $state('');
+  let salaryFilterType = $state('');
+  let salarySearch = $state('');
+
+  async function loadSalaryWallet() {
+    isLoadingSalary = true;
+    salaryError = '';
+    try {
+      salaryWallet = await getProfileSalaryWallet({
+        month: salaryFilterMonth ? Number(salaryFilterMonth) : null,
+        year: salaryFilterYear ? Number(salaryFilterYear) : null,
+        type: salaryFilterType || undefined
+      });
+    } catch (err: any) {
+      salaryError = err?.detail || err?.message || 'Unable to load salary wallet right now.';
+    } finally {
+      isLoadingSalary = false;
+    }
+  }
+
   async function loadData() {
     isLoadingApplications = true;
     try {
@@ -107,11 +142,14 @@
       // Non-fatal
     }
 
+    const salaryPromise = loadSalaryWallet();
+
     try {
       allApplications = await fetchSalesmanApplicationProfitList();
     } catch {
       allApplications = [];
     } finally {
+      await salaryPromise;
       isLoadingApplications = false;
       isRefreshing = false;
     }
@@ -148,15 +186,152 @@
       .toUpperCase() || 'JS'
   );
 
-  // Tab navigation state ('account' | 'targets')
-  let activeTab = $derived<'account' | 'targets'>(
-    ($page.url.searchParams.get('tab') === 'targets' || $page.url.searchParams.get('tab') === 'profit') ? 'targets' : 'account'
+  // Tab navigation state ('account' | 'targets' | 'salary')
+  let activeTab = $derived<'account' | 'targets' | 'salary'>(
+    (() => {
+      const tab = $page.url.searchParams.get('tab');
+      if (tab === 'targets' || tab === 'profit') return 'targets';
+      if (tab === 'salary') return 'salary';
+      return 'account';
+    })()
   );
 
-  function handleTabChange(tab: 'account' | 'targets') {
+  function handleTabChange(tab: 'account' | 'targets' | 'salary') {
     const params = new URLSearchParams($page.url.searchParams);
     params.set('tab', tab);
     goto(`?${params.toString()}`, { replaceState: true, keepFocus: true });
+  }
+
+  const SALARY_MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  function formatSalaryPeriod(month?: number | null, year?: number | null): string {
+    if (!month || !year) return '—';
+    const label = SALARY_MONTH_NAMES[month - 1] ?? String(month);
+    return `${label} ${year}`;
+  }
+
+  function mirrorAccountsAmount(amount: number): number {
+    return amount === 0 ? 0 : -amount;
+  }
+
+  function formatMirroredWalletMoney(rawAccountsAmount: number, currency = 'BHD'): string {
+    return formatMoney(mirrorAccountsAmount(rawAccountsAmount), currency);
+  }
+
+  function getWalletDisplayMeta(wallet: number, walletStatus: string) {
+    if (wallet < 0 || walletStatus === 'Owed') {
+      return {
+        label: 'Salary Due to You',
+        shortLabel: 'Due to You',
+        description: 'Unpaid accrued salary / incentive owed by the company',
+        badgeClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20',
+        amountClass: 'text-emerald-600 dark:text-emerald-400'
+      };
+    }
+    if (wallet > 0 || walletStatus === 'Advance') {
+      return {
+        label: 'Advance Balance',
+        shortLabel: 'Advance Held',
+        description: 'Paid ahead / advance balance recoverable from future payroll',
+        badgeClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
+        amountClass: 'text-amber-600 dark:text-amber-400'
+      };
+    }
+    return {
+      label: 'Settled',
+      shortLabel: 'Settled',
+      description: 'All accrued salaries and advances are settled to zero',
+      badgeClass: 'bg-muted text-muted-foreground border-border',
+      amountClass: 'text-foreground'
+    };
+  }
+
+  function getSalaryTxMeta(txType: string) {
+    switch (txType) {
+      case 'MonthlyAccrual':
+        return {
+          label: 'Monthly Accrual',
+          badgeClass: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/20',
+          isCreditToStaff: true
+        };
+      case 'ExtraIncentiveAccrual':
+        return {
+          label: 'Extra Incentive Accrual',
+          badgeClass: 'bg-teal-500/10 text-teal-700 dark:text-teal-400 border-teal-500/20',
+          isCreditToStaff: true
+        };
+      case 'SalaryPayout':
+        return {
+          label: 'Salary Payout',
+          badgeClass: 'bg-blue-500/10 text-blue-700 dark:text-blue-400 border-blue-500/20',
+          isCreditToStaff: false
+        };
+      case 'ExtraIncentivePayout':
+        return {
+          label: 'Extra Incentive Payout',
+          badgeClass: 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-400 border-indigo-500/20',
+          isCreditToStaff: false
+        };
+      case 'Advance':
+        return {
+          label: 'Salary Advance',
+          badgeClass: 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/20',
+          isCreditToStaff: false
+        };
+      case 'Deduction':
+        return {
+          label: 'Deduction',
+          badgeClass: 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border-rose-500/20',
+          isCreditToStaff: false
+        };
+      case 'OpeningBalance':
+        return {
+          label: 'Opening Balance',
+          badgeClass: 'bg-purple-500/10 text-purple-700 dark:text-purple-400 border-purple-500/20',
+          isCreditToStaff: false
+        };
+      default:
+        return {
+          label: txType || 'Adjustment',
+          badgeClass: 'bg-muted text-muted-foreground border-border',
+          isCreditToStaff: false
+        };
+    }
+  }
+
+  const availableSalaryYears = $derived.by(() => {
+    const currentYear = new Date().getFullYear();
+    const years = new Set<number>([currentYear, currentYear - 1, currentYear + 1]);
+    for (const tx of salaryWallet?.transactions ?? []) {
+      if (tx.payrollYear) years.add(tx.payrollYear);
+      const createdYear = new Date(tx.createdAt).getFullYear();
+      if (!isNaN(createdYear)) years.add(createdYear);
+    }
+    return Array.from(years).sort((a, b) => b - a);
+  });
+
+  const filteredSalaryTransactions = $derived.by(() => {
+    const txs = salaryWallet?.transactions ?? [];
+    const q = salarySearch.trim().toLowerCase();
+    if (!q) return txs;
+    return txs.filter(tx => {
+      const typeLabel = getSalaryTxMeta(tx.transactionType).label.toLowerCase();
+      return (
+        tx.description?.toLowerCase().includes(q) ||
+        tx.remarks?.toLowerCase().includes(q) ||
+        tx.transactionType?.toLowerCase().includes(q) ||
+        typeLabel.includes(q) ||
+        String(tx.id).includes(q)
+      );
+    });
+  });
+
+  function clearSalaryFilters() {
+    salaryFilterMonth = '';
+    salaryFilterYear = '';
+    salaryFilterType = '';
+    salarySearch = '';
+    loadSalaryWallet();
   }
 
   // Initialize profile pic when authState is hydrated
@@ -466,26 +641,61 @@
             </div>
           {/if}
         </div>
+
+        {#if salaryWallet?.hasProfile && salaryWallet.profile}
+          {@const meta = getWalletDisplayMeta(salaryWallet.profile.wallet, salaryWallet.profile.walletStatus)}
+          <button
+            type="button"
+            onclick={() => handleTabChange('salary')}
+            class="sm:ml-auto w-full sm:w-auto text-left rounded-xl border border-border/80 bg-background/80 hover:bg-background px-4 py-3 shadow-sm transition-colors cursor-pointer group"
+          >
+            <div class="flex items-center justify-between gap-4">
+              <span class="text-[11px] font-medium uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                <Wallet class="h-3.5 w-3.5 text-primary" />
+                Salary Wallet
+              </span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border {meta.badgeClass}">
+                {meta.shortLabel}
+              </span>
+            </div>
+            <div class="mt-1 flex items-baseline justify-between gap-3">
+              <span class="text-lg font-bold font-mono tabular-nums {meta.amountClass}">
+                {formatMirroredWalletMoney(salaryWallet.profile.wallet, salaryWallet.profile.currency)}
+              </span>
+              <span class="text-[11px] text-primary group-hover:underline">View Statement →</span>
+            </div>
+          </button>
+        {/if}
       </div>
     </CardContent>
   </Card>
 
   <!-- Profile Navigation Tabs -->
-  <div class="border-b border-border">
-    <nav class="flex gap-6 -mb-[1px]">
+  <div class="border-b border-border overflow-x-auto">
+    <nav class="flex gap-6 -mb-[1px] min-w-max">
       <button
-        onclick={() => activeTab = 'account'}
+        type="button"
+        onclick={() => handleTabChange('account')}
         class="pb-3 text-sm font-medium transition-colors border-b-2 flex items-center gap-2 focus:outline-none cursor-pointer {activeTab === 'account' ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}"
       >
         <User class="h-4 w-4" />
         <span>Account & Security</span>
       </button>
       <button
-        onclick={() => activeTab = 'targets'}
+        type="button"
+        onclick={() => handleTabChange('targets')}
         class="pb-3 text-sm font-medium transition-colors border-b-2 flex items-center gap-2 focus:outline-none cursor-pointer {activeTab === 'targets' ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}"
       >
         <TrendingUp class="h-4 w-4" />
         <span>Targets & Profit Breakdown</span>
+      </button>
+      <button
+        type="button"
+        onclick={() => handleTabChange('salary')}
+        class="pb-3 text-sm font-medium transition-colors border-b-2 flex items-center gap-2 focus:outline-none cursor-pointer {activeTab === 'salary' ? 'border-primary text-primary font-semibold' : 'border-transparent text-muted-foreground hover:text-foreground'}"
+      >
+        <Wallet class="h-4 w-4" />
+        <span>Salary Wallet & Statement</span>
       </button>
     </nav>
   </div>
@@ -1042,6 +1252,278 @@
           </div>
         </CardContent>
       </Card>
+    </div>
+  {:else if activeTab === 'salary'}
+    <!-- Salary Wallet & Statement Tab Content -->
+    <div class="space-y-6">
+      {#if isLoadingSalary && !salaryWallet}
+        <Card class="bg-card">
+          <CardContent class="py-16 flex flex-col items-center justify-center gap-3 text-muted-foreground">
+            <Loader2 class="h-7 w-7 animate-spin text-primary" />
+            <p class="text-sm font-medium">Loading your salary wallet & statement...</p>
+          </CardContent>
+        </Card>
+      {:else if salaryError && !salaryWallet}
+        <Alert.Root variant="destructive">
+          <Info class="h-4 w-4" />
+          <Alert.Title>Could not load salary wallet</Alert.Title>
+          <Alert.Description class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <span>{salaryError}</span>
+            <Button size="sm" variant="outline" onclick={loadSalaryWallet}>
+              <RefreshCw class="h-3.5 w-3.5 mr-1.5" />
+              Retry
+            </Button>
+          </Alert.Description>
+        </Alert.Root>
+      {:else if !salaryWallet?.hasProfile || !salaryWallet.profile}
+        <Card class="bg-card">
+          <CardContent class="py-14 flex flex-col items-center justify-center text-center max-w-md mx-auto space-y-3">
+            <div class="h-12 w-12 rounded-full bg-muted flex items-center justify-center">
+              <Wallet class="h-6 w-6 text-muted-foreground" />
+            </div>
+            <h3 class="text-base font-semibold text-foreground">No Salary Profile Linked Yet</h3>
+            <p class="text-sm text-muted-foreground">
+              Your Sales Portal account ({userEmail}) is not yet linked to a staff payroll profile in Accounts Portal. Please contact Finance / HR if you expect to see salary records here.
+            </p>
+            <Button size="sm" variant="outline" onclick={loadSalaryWallet} disabled={isLoadingSalary}>
+              {#if isLoadingSalary}
+                <Loader2 class="h-3.5 w-3.5 animate-spin mr-1.5" />
+              {:else}
+                <RefreshCw class="h-3.5 w-3.5 mr-1.5" />
+              {/if}
+              Check Again
+            </Button>
+          </CardContent>
+        </Card>
+      {:else}
+        {@const profile = salaryWallet.profile}
+        {@const walletMeta = getWalletDisplayMeta(profile.wallet, profile.walletStatus)}
+
+        {#if salaryError}
+          <Alert.Root variant="destructive">
+            <Info class="h-4 w-4" />
+            <Alert.Description>{salaryError}</Alert.Description>
+          </Alert.Root>
+        {/if}
+
+        <!-- Salary Wallet Summary KPI Cards -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <!-- Wallet Balance Card -->
+          <Card class="bg-card border-border shadow-sm">
+            <CardHeader class="pb-2">
+              <div class="flex items-center justify-between gap-2">
+                <CardTitle class="text-xs font-medium uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <Wallet class="h-4 w-4 text-primary" />
+                  <span>Salary Wallet Balance</span>
+                </CardTitle>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border {walletMeta.badgeClass}">
+                  {walletMeta.label}
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent class="space-y-2">
+              <div class="text-2xl font-bold font-mono tabular-nums {walletMeta.amountClass}">
+                {formatMirroredWalletMoney(profile.wallet, profile.currency)}
+              </div>
+              <p class="text-xs text-muted-foreground">{walletMeta.description}</p>
+            </CardContent>
+          </Card>
+
+          <!-- Compensation Package Card -->
+          <Card class="bg-card border-border shadow-sm">
+            <CardHeader class="pb-2">
+              <div class="flex items-center justify-between gap-2">
+                <CardTitle class="text-xs font-medium uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <DollarSign class="h-4 w-4 text-emerald-500" />
+                  <span>Monthly Package</span>
+                </CardTitle>
+                {#if profile.employeeCode}
+                  <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-muted text-muted-foreground">
+                    {profile.employeeCode}
+                  </span>
+                {/if}
+              </div>
+            </CardHeader>
+            <CardContent class="space-y-2">
+              <div class="flex items-baseline justify-between">
+                <span class="text-xs text-muted-foreground">Basic Salary</span>
+                <MoneyDisplay amount={profile.basicSalary} currency={profile.currency} class="text-lg font-bold text-foreground" />
+              </div>
+              <div class="flex items-baseline justify-between">
+                <span class="text-xs text-muted-foreground">Fixed Monthly Incentive</span>
+                <MoneyDisplay amount={profile.defaultMonthlyIncentive} currency={profile.currency} class="text-sm font-semibold text-foreground" />
+              </div>
+              <div class="pt-1 border-t border-border/60 flex items-center justify-between text-[11px] text-muted-foreground">
+                <span>{profile.designation || 'Sales Staff'}</span>
+                <span>Effective {formatDate(profile.effectiveFrom)}</span>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+
+        <!-- Salary Wallet Statement Table -->
+        <Card class="bg-card border-border shadow-sm">
+          <CardHeader class="pb-4 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <CardTitle class="text-base flex items-center gap-2">
+                  <FileText class="h-4.5 w-4.5 text-primary" />
+                  <span>Salary Wallet Statement</span>
+                </CardTitle>
+                <p class="text-xs text-muted-foreground mt-1">
+                  Read-only payroll ledger showing monthly salary accruals, extra incentives, salary payouts, advances, and deductions.
+                </p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <Button size="sm" variant="outline" onclick={loadSalaryWallet} disabled={isLoadingSalary} class="h-8 text-xs gap-1.5">
+                  {#if isLoadingSalary}
+                    <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                  {:else}
+                    <RefreshCw class="h-3.5 w-3.5" />
+                  {/if}
+                  <span>Refresh</span>
+                </Button>
+              </div>
+            </div>
+
+            <!-- Statement Filters -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              <div class="relative lg:col-span-2">
+                <Search class="h-3.5 w-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                <Input
+                  type="text"
+                  bind:value={salarySearch}
+                  placeholder="Search description, remarks, or Tx ID..."
+                  class="h-9 pl-8 text-xs"
+                />
+              </div>
+
+              <select
+                bind:value={salaryFilterType}
+                onchange={loadSalaryWallet}
+                class="h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="">All Transaction Types</option>
+                <option value="MonthlyAccrual">Monthly Accrual</option>
+                <option value="SalaryPayout">Salary Payout</option>
+                <option value="ExtraIncentiveAccrual">Extra Incentive Accrual</option>
+                <option value="ExtraIncentivePayout">Extra Incentive Payout</option>
+                <option value="Advance">Salary Advance</option>
+                <option value="Deduction">Deduction</option>
+                <option value="OpeningBalance">Opening Balance</option>
+                <option value="Adjustment">Adjustment</option>
+              </select>
+
+              <select
+                bind:value={salaryFilterMonth}
+                onchange={loadSalaryWallet}
+                class="h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+              >
+                <option value="">All Months</option>
+                {#each SALARY_MONTH_NAMES as monthName, idx}
+                  <option value={String(idx + 1)}>{monthName}</option>
+                {/each}
+              </select>
+
+              <div class="flex items-center gap-2">
+                <select
+                  bind:value={salaryFilterYear}
+                  onchange={loadSalaryWallet}
+                  class="h-9 flex-1 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                >
+                  <option value="">All Years</option>
+                  {#each availableSalaryYears as yr}
+                    <option value={String(yr)}>{yr}</option>
+                  {/each}
+                </select>
+                {#if salaryFilterMonth || salaryFilterYear || salaryFilterType || salarySearch}
+                  <Button size="sm" variant="ghost" onclick={clearSalaryFilters} class="h-9 px-2.5 text-xs">
+                    Clear
+                  </Button>
+                {/if}
+              </div>
+            </div>
+          </CardHeader>
+
+          <CardContent>
+            {#if isLoadingSalary && salaryWallet.transactions.length === 0}
+              <div class="py-12 flex items-center justify-center gap-2 text-muted-foreground text-sm">
+                <Loader2 class="h-4 w-4 animate-spin text-primary" />
+                <span>Refreshing statement...</span>
+              </div>
+            {:else if filteredSalaryTransactions.length === 0}
+              <div class="py-12 text-center space-y-2">
+                <p class="text-sm font-medium text-foreground">No salary transactions match your filters</p>
+                <p class="text-xs text-muted-foreground">Try clearing filters or selecting a different payroll period.</p>
+              </div>
+            {:else}
+              <div class="overflow-x-auto rounded-lg border border-border">
+                <table class="w-full text-sm">
+                  <thead class="bg-muted/50 text-muted-foreground text-xs uppercase tracking-wider">
+                    <tr>
+                      <th class="px-4 py-3 text-left font-medium">Date & Time</th>
+                      <th class="px-4 py-3 text-left font-medium">Type</th>
+                      <th class="px-4 py-3 text-left font-medium">Period</th>
+                      <th class="px-4 py-3 text-left font-medium">Description & Remarks</th>
+                      <th class="px-4 py-3 text-right font-medium">Movement</th>
+                      <th class="px-4 py-3 text-right font-medium">Balance After</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-border bg-card">
+                    {#each filteredSalaryTransactions as tx (tx.id)}
+                      {@const txMeta = getSalaryTxMeta(tx.transactionType)}
+                      {@const isEarned = tx.amount < 0}
+                      {@const afterMeta = getWalletDisplayMeta(tx.balanceAfter, tx.balanceAfter < 0 ? 'Owed' : tx.balanceAfter > 0 ? 'Advance' : 'Settled')}
+                      <tr class="hover:bg-muted/30 transition-colors">
+                        <td class="px-4 py-3 whitespace-nowrap text-xs text-muted-foreground">
+                          <div class="font-medium text-foreground">{formatDateTime(tx.createdAt)}</div>
+                          <div class="text-[11px] font-mono">TX #{tx.id}</div>
+                        </td>
+                        <td class="px-4 py-3 whitespace-nowrap">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold border {txMeta.badgeClass}">
+                            {txMeta.label}
+                          </span>
+                        </td>
+                        <td class="px-4 py-3 whitespace-nowrap text-xs text-foreground">
+                          {formatSalaryPeriod(tx.payrollMonth, tx.payrollYear)}
+                        </td>
+                        <td class="px-4 py-3 text-xs max-w-md">
+                          <div class="font-medium text-foreground">{tx.description || txMeta.label}</div>
+                          {#if tx.remarks}
+                            <div class="text-muted-foreground mt-0.5">{tx.remarks}</div>
+                          {/if}
+                        </td>
+                        <td class="px-4 py-3 whitespace-nowrap text-right">
+                          <div class="inline-flex items-center gap-1 font-mono font-semibold text-xs tabular-nums {tx.amount === 0 ? 'text-muted-foreground' : isEarned ? 'text-emerald-600 dark:text-emerald-400' : 'text-blue-600 dark:text-blue-400'}">
+                            {#if tx.amount === 0}
+                              <span>{formatMoney(0, profile.currency)}</span>
+                            {:else if isEarned}
+                              <ArrowDownLeft class="h-3.5 w-3.5" />
+                              <span>{formatMirroredWalletMoney(tx.amount, profile.currency)}</span>
+                            {:else}
+                              <ArrowUpRight class="h-3.5 w-3.5" />
+                              <span>{formatMirroredWalletMoney(tx.amount, profile.currency)}</span>
+                            {/if}
+                          </div>
+                          <div class="text-[10px] text-muted-foreground">
+                            {tx.amount === 0 ? 'No change' : isEarned ? 'Credited to wallet' : 'Paid / Deducted'}
+                          </div>
+                        </td>
+                        <td class="px-4 py-3 whitespace-nowrap text-right">
+                          <div class="font-mono font-semibold text-xs tabular-nums {afterMeta.amountClass}">
+                            {formatMirroredWalletMoney(tx.balanceAfter, profile.currency)}
+                          </div>
+                          <div class="text-[10px] text-muted-foreground">{afterMeta.shortLabel}</div>
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
+          </CardContent>
+        </Card>
+      {/if}
     </div>
   {/if}
 </div>
