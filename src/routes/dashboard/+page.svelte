@@ -28,7 +28,8 @@
     ExternalLink,
     X,
     Phone,
-    User
+    User,
+    CheckCircle2
   } from 'lucide-svelte';
 
   let loading = $state(true);
@@ -147,6 +148,9 @@
 
   const trendTotal = $derived(trendPoints.reduce((s, p) => s + p.totalValue, 0));
 
+  const monthlyFinalizedProfit = $derived(profitSummary?.monthlyProfit ?? 0);
+  const currentMonthLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
   let hoveredIndex = $state<number | null>(null);
 </script>
 
@@ -182,7 +186,7 @@
 {:else if loading}
   <!-- Skeletons representing cards grid -->
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-    {#each Array(6) as _}
+    {#each Array(7) as _}
       <Card>
         <CardHeader class="pb-2">
           <Skeleton class="h-4 w-28" />
@@ -243,6 +247,29 @@
         {:else}
           <p class="text-[10px] text-muted-foreground mt-1.5">Authoritative net profit ledger</p>
         {/if}
+      </CardContent>
+    </Card>
+
+    <!-- Monthly Finalized Profit -->
+    <Card class="border-l-4 border-l-emerald-600 bg-card">
+      <CardContent class="pt-6">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Monthly Finalized Profit</span>
+          <CheckCircle2 class="h-4 w-4 text-emerald-600" />
+        </div>
+        <div class="text-2xl font-bold mt-2 text-emerald-600 dark:text-emerald-400 font-mono">
+          <MoneyDisplay amount={monthlyFinalizedProfit} currency="BHD" />
+        </div>
+        <p class="text-[10px] text-muted-foreground mt-1.5 flex items-center justify-between">
+          <span>Settled deals ({currentMonthLabel})</span>
+          <button
+            type="button"
+            onclick={() => goto('/profile?tab=targets')}
+            class="text-emerald-600 dark:text-emerald-400 hover:underline font-medium cursor-pointer"
+          >
+            View Breakdown →
+          </button>
+        </p>
       </CardContent>
     </Card>
 
