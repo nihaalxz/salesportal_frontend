@@ -1,10 +1,7 @@
 <script lang="ts">
   import {
-    BAHRAIN_TIMEZONE,
     formatDate,
     formatDateTime,
-    getBahrainDateString,
-    getBahrainPresetRanges,
     parseDate
   } from '$lib/formatters/date';
   import { formatMoney } from '$lib/formatters/money';
@@ -150,15 +147,33 @@
     await loadData();
   }
 
+  function getUtcDateString(d: Date): string {
+    return d.toISOString().slice(0, 10);
+  }
+
+  function formatUtcYmd(year: number, monthIndexZeroBased: number, day: number): string {
+    return new Date(Date.UTC(year, monthIndexZeroBased, day)).toISOString().slice(0, 10);
+  }
+
+  function getUtcThisMonthRange(): { startDate: string; endDate: string } {
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    return {
+      startDate: formatUtcYmd(year, month, 1),
+      endDate: formatUtcYmd(year, month + 1, 0)
+    };
+  }
+
   const currentMonthQuotaMetrics = $derived.by(() => {
-    const { startDate, endDate } = getBahrainPresetRanges().thisMonth;
+    const { startDate, endDate } = getUtcThisMonthRange();
     let volume = 0;
     let finalizedProfit = 0;
 
     for (const item of allApplications) {
       const parsed = parseDate(item.createdAt);
       if (!parsed) continue;
-      const itemDateStr = getBahrainDateString(parsed);
+      const itemDateStr = getUtcDateString(parsed);
       if (itemDateStr >= startDate && itemDateStr <= endDate) {
         volume += item.payableAmount;
         if (item.isSettled) {
@@ -443,47 +458,35 @@
     }
   }
 
-  // ─── Filter & Aggregations Logic (Bahrain UTC+3 aligned with Accounts Portal) ─
-  function formatYmd(year: number, monthIndexZeroBased: number, day: number): string {
-    const d = new Date(year, monthIndexZeroBased, day);
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${dd}`;
-  }
-
+  // ─── Filter & Aggregations Logic (UTC calendar boundaries aligned with Dashboard & Backend SQL) ─
   const dateRange = $derived.by(() => {
-    const ranges = getBahrainPresetRanges();
+    const now = new Date();
+    const year = now.getUTCFullYear();
+    const month = now.getUTCMonth();
+    const thisMonth = getUtcThisMonthRange();
+
     if (datePreset === 'today') {
-      return { startDateStr: ranges.today.startDate, endDateStr: ranges.today.endDate, label: 'Today' };
+      const todayStr = getUtcDateString(now);
+      return { startDateStr: todayStr, endDateStr: todayStr, label: 'Today' };
     }
     if (datePreset === 'this_month') {
-      return { startDateStr: ranges.thisMonth.startDate, endDateStr: ranges.thisMonth.endDate, label: 'This Month' };
+      return { startDateStr: thisMonth.startDate, endDateStr: thisMonth.endDate, label: 'This Month' };
     }
-
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: BAHRAIN_TIMEZONE,
-      year: 'numeric',
-      month: 'numeric'
-    }).formatToParts(new Date());
-    const year = parseInt(parts.find((p) => p.type === 'year')?.value || '2026', 10);
-    const month = parseInt(parts.find((p) => p.type === 'month')?.value || '1', 10);
-
     if (datePreset === 'last_month') {
       return {
-        startDateStr: formatYmd(year, month - 2, 1),
-        endDateStr: formatYmd(year, month - 1, 0),
+        startDateStr: formatUtcYmd(year, month - 1, 1),
+        endDateStr: formatUtcYmd(year, month, 0),
         label: 'Last Month'
       };
     }
     if (datePreset === 'last_3_months') {
       return {
-        startDateStr: formatYmd(year, month - 3, 1),
-        endDateStr: ranges.thisMonth.endDate,
+        startDateStr: formatUtcYmd(year, month - 2, 1),
+        endDateStr: thisMonth.endDate,
         label: 'Last 3 Months'
       };
     }
-    return { startDateStr: ranges.thisMonth.startDate, endDateStr: ranges.thisMonth.endDate, label: 'This Month' };
+    return { startDateStr: thisMonth.startDate, endDateStr: thisMonth.endDate, label: 'This Month' };
   });
 
   const filteredApplications = $derived.by(() => {
@@ -494,7 +497,7 @@
       list = list.filter(item => {
         const parsed = parseDate(item.createdAt);
         if (!parsed) return false;
-        const itemDateStr = getBahrainDateString(parsed);
+        const itemDateStr = getUtcDateString(parsed);
         if (startDateStr && itemDateStr < startDateStr) return false;
         if (endDateStr && itemDateStr > endDateStr) return false;
         return true;
