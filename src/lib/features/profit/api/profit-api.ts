@@ -1,6 +1,7 @@
 import { apiFetch } from '$lib/api/client';
-import { getVisaApplications } from '$lib/features/visas/api/visas-api';
-import { getFlightBookings } from '$lib/features/flights/api/flights-api';
+import { parseDate } from '$lib/formatters/date';
+import { getVisaApplications, type VisaApplicationSummary } from '$lib/features/visas/api/visas-api';
+import { getFlightBookings, type FlightBookingSummary } from '$lib/features/flights/api/flights-api';
 import { getHotelBookings } from '$lib/features/hotels/api/hotels-api';
 import { getVfsAppointments } from '$lib/features/vfs/api/vfs-api';
 import { getTransportations } from '$lib/features/transport/api/transport-api';
@@ -59,12 +60,14 @@ export interface SalesmanServiceProfitSummary {
 
 export interface ApplicationProfitItem {
   id: number;
+  bookingId?: number;
   documentNumber: string;
   serviceType: 'Visa' | 'Flight' | 'Hotel' | 'VFS' | 'Transport' | 'Holiday' | 'Other';
   clientName: string;
   payableAmount: number;
   supplierCost: number;
   profitAmount: number;
+  estimatedProfitAmount?: number;
   paymentStatus: string;
   processingStatus: string;
   isSettled: boolean;
@@ -112,47 +115,205 @@ export async function getProfitByService(salesmanId?: number): Promise<SalesmanS
   }
 }
 
+function normalizeServiceType(raw: string | null | undefined): ApplicationProfitItem['serviceType'] {
+  const lower = (raw || '').toLowerCase().replace(/[_-]/g, '');
+  if (lower.includes('visa')) return 'Visa';
+  if (lower.includes('vfs')) return 'VFS';
+  if (lower.includes('flight')) return 'Flight';
+  if (lower.includes('hotel')) return 'Hotel';
+  if (lower.includes('transport')) return 'Transport';
+  if (lower.includes('holiday')) return 'Holiday';
+  return 'Other';
+}
+
+function getDetailUrl(serviceType: ApplicationProfitItem['serviceType'], bookingId: number): string {
+  switch (serviceType) {
+    case 'Visa': return `/bookings/visas/${bookingId}`;
+    case 'Flight': return `/bookings/flights/${bookingId}`;
+    case 'Hotel': return `/bookings/hotels/${bookingId}`;
+    case 'VFS': return `/bookings/vfs/${bookingId}`;
+    case 'Transport': return `/bookings/transport/${bookingId}`;
+    case 'Holiday': return `/bookings/holidays/${bookingId}`;
+    case 'Other': return `/bookings/other-services/${bookingId}`;
+  }
+}
+
+async function fetchAllBookingPages<T>(
+  fetcher: (
+    page: number,
+    pageSize: number
+  ) => Promise<{ items?: T[] | null; totalCount?: number | null; totalPages?: number | null } | null | undefined>
+): Promise<T[]> {
+  const pageSize = 1000;
+  const first = await fetcher(1, pageSize).catch(() => null);
+  if (!first || !Array.isArray(first.items)) return [];
+
+  const all: T[] = [...first.items];
+  const totalPages = first.totalPages ?? (first.totalCount ? Math.ceil(first.totalCount / pageSize) : 1);
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) => fetcher(i + 2, pageSize).catch(() => null))
+    );
+    for (const res of rest) {
+      if (res && Array.isArray(res.items)) {
+        all.push(...res.items);
+      }
+    }
+  }
+  return all;
+}
+
 /**
- * Fetches all authoritative salesman profit records directly from the profit ledger
- * to provide an accurate application-wise breakdown with full date filtering capabilities.
+ * Fetches all bookings across all 7 service tables and joins them with authoritative
+ * SalesmanProfitRecords, matching Accounts Portal (/reports/salesmen) counts, sales volume,
+ * and finalized-only profit semantics.
  */
 export async function fetchSalesmanApplicationProfitList(): Promise<ApplicationProfitItem[]> {
   try {
-    const records = await apiFetch<any[]>('/api/sales/profit/records');
-    if (!records || !Array.isArray(records)) return [];
+    const [
+      visas,
+      flights,
+      hotels,
+      vfsList,
+      transports,
+      holidays,
+      otherServices,
+      profitRecordsRaw
+    ] = await Promise.all([
+      fetchAllBookingPages<VisaApplicationSummary>((page, pageSize) => getVisaApplications({ page, pageSize })),
+      fetchAllBookingPages<FlightBookingSummary>((page, pageSize) => getFlightBookings({ page, pageSize })),
+      fetchAllBookingPages((page, pageSize) => getHotelBookings({ page, pageSize })),
+      fetchAllBookingPages((page, pageSize) => getVfsAppointments({ page, pageSize })),
+      fetchAllBookingPages((page, pageSize) => getTransportations({ page, pageSize })),
+      fetchAllBookingPages((page, pageSize) => getHolidayPackages({ page, pageSize })),
+      fetchAllBookingPages((page, pageSize) => getOtherServices({ page, pageSize })),
+      apiFetch<any[]>('/api/sales/profit/records').catch(() => [])
+    ]);
 
-    return records.map(r => {
-      const isSettled = Boolean(r.isFinal);
-      const serviceType = (r.bookingType || 'Other') as ApplicationProfitItem['serviceType'];
-      
-      let detailUrl = `/bookings/${serviceType.toLowerCase()}s/${r.bookingId}`;
-      if (serviceType === 'VFS') detailUrl = `/bookings/vfs/${r.bookingId}`;
-      else if (serviceType === 'Transport') detailUrl = `/bookings/transport/${r.bookingId}`;
-      else if (serviceType === 'Holiday') detailUrl = `/bookings/holidays/${r.bookingId}`;
-      else if (serviceType === 'Other') detailUrl = `/bookings/other-services/${r.bookingId}`;
+    const profitRecords = Array.isArray(profitRecordsRaw) ? profitRecordsRaw : [];
+    const profitById = new Map<string, any>();
+    const profitByDoc = new Map<string, any>();
 
-      const costSource = r.profitType === 'Rejection'
+    for (const r of profitRecords) {
+      const sType = normalizeServiceType(r.bookingType);
+      if (r.bookingId && Number(r.bookingId) > 0) {
+        profitById.set(`${sType}:${r.bookingId}`, r);
+      }
+      if (r.documentNumber && String(r.documentNumber).trim()) {
+        profitByDoc.set(`${sType}:${String(r.documentNumber).trim().toLowerCase()}`, r);
+      }
+    }
+
+    const matchedRecordIds = new Set<number>();
+    const combined: ApplicationProfitItem[] = [];
+
+    function mergeBooking(
+      serviceType: ApplicationProfitItem['serviceType'],
+      booking: any,
+      fallbackClientName: string
+    ) {
+      const bookingId = Number(booking.id) || 0;
+      const docNo = (booking.documentNumber || `${serviceType}-${bookingId}`).toString();
+      const docKey = docNo.trim().toLowerCase();
+
+      const profitRec =
+        profitById.get(`${serviceType}:${bookingId}`) ??
+        profitByDoc.get(`${serviceType}:${docKey}`) ??
+        null;
+
+      if (profitRec?.id) {
+        matchedRecordIds.add(Number(profitRec.id));
+      }
+
+      const isSettled = Boolean(profitRec?.isFinal);
+      const costSource = profitRec?.profitType === 'Rejection'
         ? 'Rejection'
         : (isSettled ? 'Approved' : 'Estimated');
 
-      return {
-        id: r.id,
-        documentNumber: r.documentNumber || `${serviceType}-${r.bookingId}`,
+      // Authoritative finalized profit only (unsettled/open deals contribute 0)
+      const finalizedProfit = isSettled ? (Number(profitRec.profitAmount) || 0) : 0;
+      const estimatedProfit = !isSettled && profitRec ? (Number(profitRec.profitAmount) || 0) : 0;
+      const supplierCost = isSettled && profitRec
+        ? (Number(profitRec.accountsApprovedTotal ?? profitRec.finalSupplierCost) || 0)
+        : (profitRec ? (Number(profitRec.finalSupplierCost) || 0) : 0);
+
+      combined.push({
+        id: bookingId || Number(profitRec?.id) || 0,
+        bookingId,
+        documentNumber: docNo,
         serviceType,
-        clientName: r.clientName || r.documentNumber || `${serviceType} #${r.bookingId}`,
-        payableAmount: Number(r.payableAmount) || 0,
-        supplierCost: Number(r.finalSupplierCost) || 0,
-        profitAmount: Number(r.profitAmount) || 0,
-        paymentStatus: isSettled ? 'paid' : 'pending',
-        processingStatus: isSettled ? 'completed' : 'processing',
+        clientName: (booking.headName || fallbackClientName || profitRec?.clientName || docNo).toString().trim(),
+        payableAmount: Number(booking.payableAmount) || 0,
+        supplierCost,
+        profitAmount: finalizedProfit,
+        estimatedProfitAmount: estimatedProfit,
+        paymentStatus: (booking.paymentStatus || (isSettled ? 'paid' : 'pending')).toString(),
+        processingStatus: (booking.processingStatus || (isSettled ? 'completed' : 'processing')).toString(),
         isSettled,
         costSource,
+        createdAt: booking.createdAt || profitRec?.bookingCreatedAt || profitRec?.createdAt || new Date().toISOString(),
+        detailUrl: getDetailUrl(serviceType, bookingId)
+      });
+    }
+
+    for (const v of visas) {
+      mergeBooking('Visa', v, v.applicantNames || v.visaPackName || 'Visa Applicant');
+    }
+    for (const f of flights) {
+      mergeBooking('Flight', f, f.passengerNames || `${f.fromLocation || ''} → ${f.toLocation || ''}`.trim() || 'Flight Passenger');
+    }
+    for (const h of hotels) {
+      mergeBooking('Hotel', h, h.guestName || h.hotelName || 'Hotel Guest');
+    }
+    for (const vfs of vfsList) {
+      mergeBooking('VFS', vfs, vfs.name || 'VFS Appointment');
+    }
+    for (const tr of transports) {
+      mergeBooking('Transport', tr, tr.name || `${tr.pickup || ''} → ${tr.drop || ''}`.trim() || 'Transportation');
+    }
+    for (const hol of holidays) {
+      mergeBooking('Holiday', hol, hol.passengerName || hol.country || 'Holiday Package');
+    }
+    for (const ot of otherServices) {
+      mergeBooking('Other', ot, ot.name || ot.serviceName || 'Other Service');
+    }
+
+    // Include any finalized profit records not present in the 7 booking queries (e.g. operator-created agent deals)
+    for (const r of profitRecords) {
+      const recId = Number(r.id);
+      if (matchedRecordIds.has(recId)) continue;
+      if (!r.isFinal) continue;
+
+      const serviceType = normalizeServiceType(r.bookingType);
+      const bookingId = Number(r.bookingId) || 0;
+      const costSource = r.profitType === 'Rejection' ? 'Rejection' : 'Approved';
+
+      combined.push({
+        id: recId,
+        bookingId,
+        documentNumber: r.documentNumber || `${serviceType}-${bookingId}`,
+        serviceType,
+        clientName: r.clientName || r.documentNumber || `${serviceType} #${bookingId}`,
+        payableAmount: Number(r.payableAmount) || 0,
+        supplierCost: Number(r.accountsApprovedTotal ?? r.finalSupplierCost) || 0,
+        profitAmount: Number(r.profitAmount) || 0,
+        estimatedProfitAmount: 0,
+        paymentStatus: 'paid',
+        processingStatus: 'completed',
+        isSettled: true,
+        costSource,
         createdAt: r.bookingCreatedAt || r.createdAt || new Date().toISOString(),
-        detailUrl
-      };
-    }).sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+        detailUrl: getDetailUrl(serviceType, bookingId)
+      });
+    }
+
+    return combined.sort((a, b) => {
+      const ta = parseDate(a.createdAt)?.getTime() ?? 0;
+      const tb = parseDate(b.createdAt)?.getTime() ?? 0;
+      return tb - ta;
+    });
   } catch (err) {
-    console.error('Error fetching salesman profit records:', err);
+    console.error('Error fetching salesman application & profit list:', err);
     return [];
   }
 }

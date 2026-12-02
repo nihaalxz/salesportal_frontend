@@ -1,5 +1,12 @@
 <script lang="ts">
-  import { formatDate, formatDateTime } from '$lib/formatters/date';
+  import {
+    BAHRAIN_TIMEZONE,
+    formatDate,
+    formatDateTime,
+    getBahrainDateString,
+    getBahrainPresetRanges,
+    parseDate
+  } from '$lib/formatters/date';
   import { formatMoney } from '$lib/formatters/money';
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
@@ -9,15 +16,12 @@
   import { authState } from '$lib/auth/session';
   import { apiFetch, getAvatarUrl } from '$lib/api/client';
   import {
-    getDashboardSummary,
     getProfileTargetMetrics,
     getProfileSalaryWallet,
     type SalesmanSalaryWalletResponse
   } from '$lib/features/dashboard/api/dashboard-api';
   import { 
-    getProfitByService, 
     fetchSalesmanApplicationProfitList,
-    type SalesmanServiceProfitSummary,
     type ApplicationProfitItem 
   } from '$lib/features/profit/api/profit-api';
   import { Card, CardHeader, CardTitle, CardContent } from '$lib/components/ui/card';
@@ -67,12 +71,8 @@
   let passwordErrorMsg = $state('');
 
   // Targets state
-  let currentVolume = $state(0);
-  let currentProfit = $state(0);
   let volumeTarget = $state(0);
   let profitTarget = $state(0);
-
-  let serviceProfitSummary = $state<SalesmanServiceProfitSummary | null>(null);
 
   // Applications & Breakdown state
   let allApplications = $state<ApplicationProfitItem[]>([]);
@@ -80,10 +80,8 @@
   let isRefreshing = $state(false);
 
   // Filter state
-  type DatePreset = 'all' | 'today' | 'this_month' | 'last_month' | 'this_year' | 'custom';
-  let datePreset = $state<DatePreset>('all');
-  let customStartDate = $state('');
-  let customEndDate = $state('');
+  type DatePreset = 'today' | 'this_month' | 'last_month' | 'last_3_months';
+  let datePreset = $state<DatePreset>('this_month');
   let selectedServiceFilter = $state<string>('All');
   let searchTerm = $state('');
   let currentPage = $state(1);
@@ -116,31 +114,19 @@
 
   async function loadData() {
     isLoadingApplications = true;
-    try {
-      const targetMetrics = await getProfileTargetMetrics();
-      currentVolume = (targetMetrics?.monthlyVolume && targetMetrics.monthlyVolume > 0) ? targetMetrics.monthlyVolume : (targetMetrics?.allTimeVolume ?? 0);
-      currentProfit = (targetMetrics?.monthlyProfit && targetMetrics.monthlyProfit !== 0) ? targetMetrics.monthlyProfit : (targetMetrics?.allTimeProfit ?? 0);
-      if (targetMetrics?.monthlyTarget !== undefined) {
-        volumeTarget = targetMetrics.monthlyTarget;
-      }
-      if (targetMetrics?.profitTarget !== undefined) {
-        profitTarget = targetMetrics.profitTarget;
-      }
-    } catch {
-      try {
-        const summary = await getDashboardSummary();
-        currentVolume = summary?.totalPayableAmount ?? 0;
-        currentProfit = summary?.totalProfit ?? 0;
-      } catch {
-        // Fallback
-      }
-    }
 
-    try {
-      serviceProfitSummary = await getProfitByService();
-    } catch {
-      // Non-fatal
-    }
+    const targetMetricsPromise = getProfileTargetMetrics()
+      .then((targetMetrics) => {
+        if (targetMetrics?.monthlyTarget !== undefined) {
+          volumeTarget = targetMetrics.monthlyTarget;
+        }
+        if (targetMetrics?.profitTarget !== undefined) {
+          profitTarget = targetMetrics.profitTarget;
+        }
+      })
+      .catch(() => {
+        // Non-fatal if target quotas unavailable
+      });
 
     const salaryPromise = loadSalaryWallet();
 
@@ -149,7 +135,7 @@
     } catch {
       allApplications = [];
     } finally {
-      await salaryPromise;
+      await Promise.all([targetMetricsPromise, salaryPromise]);
       isLoadingApplications = false;
       isRefreshing = false;
     }
@@ -163,6 +149,29 @@
     isRefreshing = true;
     await loadData();
   }
+
+  const currentMonthQuotaMetrics = $derived.by(() => {
+    const { startDate, endDate } = getBahrainPresetRanges().thisMonth;
+    let volume = 0;
+    let finalizedProfit = 0;
+
+    for (const item of allApplications) {
+      const parsed = parseDate(item.createdAt);
+      if (!parsed) continue;
+      const itemDateStr = getBahrainDateString(parsed);
+      if (itemDateStr >= startDate && itemDateStr <= endDate) {
+        volume += item.payableAmount;
+        if (item.isSettled) {
+          finalizedProfit += item.profitAmount;
+        }
+      }
+    }
+
+    return { volume, finalizedProfit };
+  });
+
+  const currentVolume = $derived(currentMonthQuotaMetrics.volume);
+  const currentProfit = $derived(currentMonthQuotaMetrics.finalizedProfit);
 
   const volumePercent = $derived(
     volumeTarget > 0 ? Math.min(100, Math.max(0, (currentVolume / volumeTarget) * 100)) : 0
@@ -434,60 +443,61 @@
     }
   }
 
-  // ─── Filter & Aggregations Logic ──────────────────────────────────────────
+  // ─── Filter & Aggregations Logic (Bahrain UTC+3 aligned with Accounts Portal) ─
+  function formatYmd(year: number, monthIndexZeroBased: number, day: number): string {
+    const d = new Date(year, monthIndexZeroBased, day);
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${dd}`;
+  }
+
   const dateRange = $derived.by(() => {
-    const now = new Date();
-    if (datePreset === 'all') {
-      return { start: null, end: null, label: 'All Time' };
-    }
+    const ranges = getBahrainPresetRanges();
     if (datePreset === 'today') {
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
-      return { start, end, label: 'Today' };
+      return { startDateStr: ranges.today.startDate, endDateStr: ranges.today.endDate, label: 'Today' };
     }
     if (datePreset === 'this_month') {
-      const start = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
-      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-      return { start, end, label: 'This Month' };
+      return { startDateStr: ranges.thisMonth.startDate, endDateStr: ranges.thisMonth.endDate, label: 'This Month' };
     }
+
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: BAHRAIN_TIMEZONE,
+      year: 'numeric',
+      month: 'numeric'
+    }).formatToParts(new Date());
+    const year = parseInt(parts.find((p) => p.type === 'year')?.value || '2026', 10);
+    const month = parseInt(parts.find((p) => p.type === 'month')?.value || '1', 10);
+
     if (datePreset === 'last_month') {
-      const start = new Date(now.getFullYear(), now.getMonth() - 1, 1, 0, 0, 0, 0);
-      const end = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59, 999);
-      return { start, end, label: 'Last Month' };
+      return {
+        startDateStr: formatYmd(year, month - 2, 1),
+        endDateStr: formatYmd(year, month - 1, 0),
+        label: 'Last Month'
+      };
     }
-    if (datePreset === 'this_year') {
-      const start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
-      const end = new Date(now.getFullYear(), 11, 31, 23, 59, 59, 999);
-      return { start, end, label: 'This Year' };
+    if (datePreset === 'last_3_months') {
+      return {
+        startDateStr: formatYmd(year, month - 3, 1),
+        endDateStr: ranges.thisMonth.endDate,
+        label: 'Last 3 Months'
+      };
     }
-    if (datePreset === 'custom') {
-      const start = customStartDate ? new Date(customStartDate + 'T00:00:00') : null;
-      const end = customEndDate ? new Date(customEndDate + 'T23:59:59') : null;
-      const label = customStartDate && customEndDate 
-        ? `${customStartDate} to ${customEndDate}` 
-        : (customStartDate ? `From ${customStartDate}` : (customEndDate ? `Until ${customEndDate}` : 'Custom Range'));
-      return { start, end, label };
-    }
-    return { start: null, end: null, label: 'All Time' };
+    return { startDateStr: ranges.thisMonth.startDate, endDateStr: ranges.thisMonth.endDate, label: 'This Month' };
   });
 
   const filteredApplications = $derived.by(() => {
     let list = allApplications;
-    const { start, end } = dateRange;
+    const { startDateStr, endDateStr } = dateRange;
 
-    if (start) {
+    if (startDateStr || endDateStr) {
       list = list.filter(item => {
-        if (!item.createdAt) return false;
-        const d = new Date(item.createdAt);
-        return d >= start;
-      });
-    }
-
-    if (end) {
-      list = list.filter(item => {
-        if (!item.createdAt) return false;
-        const d = new Date(item.createdAt);
-        return d <= end;
+        const parsed = parseDate(item.createdAt);
+        if (!parsed) return false;
+        const itemDateStr = getBahrainDateString(parsed);
+        if (startDateStr && itemDateStr < startDateStr) return false;
+        if (endDateStr && itemDateStr > endDateStr) return false;
+        return true;
       });
     }
 
@@ -510,9 +520,9 @@
   const filteredSummary = $derived.by(() => {
     const totalSales = filteredApplications.reduce((sum, item) => sum + item.payableAmount, 0);
     const totalCost = filteredApplications.reduce((sum, item) => sum + item.supplierCost, 0);
-    const totalProfit = filteredApplications.reduce((sum, item) => sum + item.profitAmount, 0);
-    const settledProfit = filteredApplications.filter(i => i.isSettled).reduce((sum, item) => sum + item.profitAmount, 0);
-    const estimatedProfit = filteredApplications.filter(i => !i.isSettled).reduce((sum, item) => sum + item.profitAmount, 0);
+    const settledProfit = filteredApplications
+      .filter(i => i.isSettled)
+      .reduce((sum, item) => sum + item.profitAmount, 0);
     const totalBookings = filteredApplications.length;
     const settledBookings = filteredApplications.filter(i => i.isSettled).length;
 
@@ -525,16 +535,15 @@
         finalizedCount: matching.filter(m => m.isSettled).length,
         payableAmount: matching.reduce((sum, m) => sum + m.payableAmount, 0),
         supplierCost: matching.reduce((sum, m) => sum + m.supplierCost, 0),
-        profitAmount: matching.reduce((sum, m) => sum + m.profitAmount, 0)
+        profitAmount: matching.filter(m => m.isSettled).reduce((sum, m) => sum + m.profitAmount, 0)
       };
     }).filter(b => b.bookingCount > 0);
 
     return {
       totalSales,
       totalCost,
-      totalProfit,
+      totalProfit: settledProfit,
       settledProfit,
-      estimatedProfit,
       totalBookings,
       settledBookings,
       breakdown
@@ -551,8 +560,6 @@
   // Reset page to 1 whenever filters change
   $effect(() => {
     datePreset;
-    customStartDate;
-    customEndDate;
     selectedServiceFilter;
     searchTerm;
     currentPage = 1;
@@ -853,7 +860,7 @@
               <div class="flex items-center justify-between text-xs font-semibold">
                 <span class="text-muted-foreground uppercase flex items-center gap-1.5">
                   <TrendingUp class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                  Monthly Profit Target
+                  Monthly Finalized Profit Target
                 </span>
                 {#if profitTarget > 0}
                   <span class="font-mono text-emerald-600 dark:text-emerald-400 font-bold">
@@ -870,7 +877,7 @@
                   <div class="h-full bg-emerald-500 rounded-full transition-all duration-500" style="width: {profitPercent}%"></div>
                 </div>
                 <div class="flex items-center justify-between text-[10px] text-muted-foreground">
-                  <span>Progress toward profit quota</span>
+                  <span>Progress toward finalized profit quota</span>
                   <span class="font-bold text-emerald-600 dark:text-emerald-400">{profitPercent.toFixed(1)}% achieved</span>
                 </div>
               {:else}
@@ -906,13 +913,6 @@
                 <RefreshCw class="h-3.5 w-3.5 {isRefreshing ? 'animate-spin' : ''}" />
                 <span>Refresh</span>
               </Button>
-
-              <div class="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg">
-                <span class="text-xs text-emerald-800 dark:text-emerald-300 font-medium">Filtered Profit:</span>
-                <span class="text-sm font-bold font-mono text-emerald-600 dark:text-emerald-400">
-                  <MoneyDisplay amount={filteredSummary.totalProfit} />
-                </span>
-              </div>
             </div>
           </div>
 
@@ -924,14 +924,6 @@
                 <span>Date Range:</span>
               </span>
 
-              <Button 
-                variant={datePreset === 'all' ? 'default' : 'outline'} 
-                size="sm" 
-                class="h-7 text-xs px-2.5 rounded-full" 
-                onclick={() => datePreset = 'all'}
-              >
-                All Time
-              </Button>
               <Button 
                 variant={datePreset === 'today' ? 'default' : 'outline'} 
                 size="sm" 
@@ -957,56 +949,14 @@
                 Last Month
               </Button>
               <Button 
-                variant={datePreset === 'this_year' ? 'default' : 'outline'} 
+                variant={datePreset === 'last_3_months' ? 'default' : 'outline'} 
                 size="sm" 
                 class="h-7 text-xs px-2.5 rounded-full" 
-                onclick={() => datePreset = 'this_year'}
+                onclick={() => datePreset = 'last_3_months'}
               >
-                This Year
-              </Button>
-              <Button 
-                variant={datePreset === 'custom' ? 'default' : 'outline'} 
-                size="sm" 
-                class="h-7 text-xs px-2.5 rounded-full gap-1" 
-                onclick={() => datePreset = 'custom'}
-              >
-                <Filter class="h-3 w-3" />
-                <span>Custom Range</span>
+                Last 3 Months
               </Button>
             </div>
-
-            {#if datePreset === 'custom'}
-              <div class="flex flex-wrap items-center gap-3 p-3 bg-muted/30 rounded-lg border border-border mt-1">
-                <div class="flex items-center gap-2">
-                  <label for="startDateInput" class="text-xs font-semibold text-muted-foreground whitespace-nowrap">From:</label>
-                  <Input 
-                    id="startDateInput"
-                    type="date" 
-                    class="h-8 text-xs w-36 bg-background" 
-                    bind:value={customStartDate} 
-                  />
-                </div>
-                <div class="flex items-center gap-2">
-                  <label for="endDateInput" class="text-xs font-semibold text-muted-foreground whitespace-nowrap">To:</label>
-                  <Input 
-                    id="endDateInput"
-                    type="date" 
-                    class="h-8 text-xs w-36 bg-background" 
-                    bind:value={customEndDate} 
-                  />
-                </div>
-                {#if customStartDate || customEndDate}
-                  <Button 
-                    variant="ghost" 
-                    size="sm" 
-                    class="h-8 text-xs text-muted-foreground hover:text-foreground"
-                    onclick={() => { customStartDate = ''; customEndDate = ''; }}
-                  >
-                    Clear Dates
-                  </Button>
-                {/if}
-              </div>
-            {/if}
 
             <!-- Service filter pills and search bar -->
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
@@ -1061,9 +1011,9 @@
             </div>
 
             <div class="p-3 bg-emerald-500/10 border border-emerald-500/20 rounded-xl space-y-1">
-              <span class="text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Total Profit</span>
+              <span class="text-[10px] font-semibold uppercase text-emerald-700 dark:text-emerald-300">Finalized Profit</span>
               <p class="text-base font-bold font-mono text-emerald-600 dark:text-emerald-400">
-                <MoneyDisplay amount={filteredSummary.totalProfit} />
+                <MoneyDisplay amount={filteredSummary.settledProfit} />
               </p>
             </div>
           </div>
@@ -1084,7 +1034,7 @@
                       <th class="py-2.5 px-3 text-center">Applications</th>
                       <th class="py-2.5 px-3 text-right">Sales</th>
                       <th class="py-2.5 px-3 text-right">Cost</th>
-                      <th class="py-2.5 px-3 text-right">Profit</th>
+                      <th class="py-2.5 px-3 text-right">Finalized Profit</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-border">
@@ -1151,7 +1101,7 @@
                       <th class="py-3 px-3.5">Date</th>
                       <th class="py-3 px-3.5 text-right">Selling Price</th>
                       <th class="py-3 px-3.5 text-right">Cost</th>
-                      <th class="py-3 px-3.5 text-right">Profit</th>
+                      <th class="py-3 px-3.5 text-right">Finalized Profit</th>
                       <th class="py-3 px-3.5 text-center">Status</th>
                     </tr>
                   </thead>
@@ -1192,7 +1142,11 @@
                         </td>
 
                         <td class="py-3 px-3.5 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                          <MoneyDisplay amount={app.profitAmount} />
+                          {#if app.isSettled}
+                            <MoneyDisplay amount={app.profitAmount} />
+                          {:else}
+                            <span class="text-muted-foreground/60 font-normal" title="Pending deal closure / cost approval">—</span>
+                          {/if}
                         </td>
 
                         <td class="py-3 px-3.5 text-center">
@@ -1208,7 +1162,7 @@
                           {:else}
                             <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
                               <Clock class="h-2.5 w-2.5 text-amber-600 dark:text-amber-400" />
-                              Estimated
+                              Open
                             </span>
                           {/if}
                         </td>

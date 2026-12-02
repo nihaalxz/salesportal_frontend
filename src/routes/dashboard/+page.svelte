@@ -186,7 +186,7 @@
 {:else if loading}
   <!-- Skeletons representing cards grid -->
   <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-    {#each Array(7) as _}
+    {#each Array(6) as _}
       <Card>
         <CardHeader class="pb-2">
           <Skeleton class="h-4 w-28" />
@@ -226,27 +226,6 @@
           <span>Paid: <strong class="text-green-600 font-mono">{summary.totalPaidAmount || 0} BHD</strong></span>
           <span>Pending: <strong class="text-destructive font-mono">{summary.totalPendingAmount || 0} BHD</strong></span>
         </p>
-      </CardContent>
-    </Card>
-
-    <!-- Total Profit -->
-    <Card class="border-l-4 border-l-green-600 bg-card">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Gross Profit</span>
-          <TrendingUp class="h-4 w-4 text-green-600" />
-        </div>
-        <div class="text-2xl font-bold mt-2 text-green-600 dark:text-green-400 font-mono">
-          <MoneyDisplay amount={summary.totalProfit} currency="BHD" />
-        </div>
-        {#if profitSummary}
-          <p class="text-[10px] text-muted-foreground mt-1.5 flex justify-between">
-            <span>Settled: <strong class="text-emerald-600 font-mono">{profitSummary.approvedProfit} BHD</strong></span>
-            <span>Estimated: <strong class="text-amber-600 font-mono">{profitSummary.estimatedProfit} BHD</strong></span>
-          </p>
-        {:else}
-          <p class="text-[10px] text-muted-foreground mt-1.5">Authoritative net profit ledger</p>
-        {/if}
       </CardContent>
     </Card>
 
