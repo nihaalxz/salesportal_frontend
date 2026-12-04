@@ -63,7 +63,7 @@
 {:else}
 	<!-- Authenticated app shell -->
 	<div class="theme-sales min-h-[100dvh] h-[100dvh] bg-background text-foreground antialiased flex flex-row overflow-hidden">
-		<div class="hidden lg:block h-[100dvh] sticky top-0">
+		<div class="hidden lg:block h-[100dvh] sticky top-0 z-40">
 			<Sidebar />
 		</div>
 		<div class="flex-1 flex flex-col min-w-0 h-[100dvh] overflow-hidden">

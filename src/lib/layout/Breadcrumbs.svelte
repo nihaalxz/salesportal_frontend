@@ -5,7 +5,9 @@
   const segmentLabels: Record<string, string> = {
     dashboard: 'Dashboard',
     leads: 'Leads',
+    email: 'Email',
     receipts: 'Receipts history',
+    quotations: 'Quotations',
     heads: 'Heads',
     bookings: 'Bookings',
     flights: 'Flight Tickets',
@@ -14,7 +16,9 @@
     vfs: 'VFS Service',
     holidays: 'Holiday Packages',
     transport: 'Transportation',
-    'other-services': 'Other Services'
+    'other-services': 'Other Services',
+    disputes: 'Disputes & Chargebacks',
+    profile: 'Profile Settings'
   };
 
   const breadcrumbs = $derived(() => {

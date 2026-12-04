@@ -2,6 +2,7 @@
   import { goto } from '$app/navigation';
   import { customerAccountStore } from '$lib/features/customer-accounts/stores/customer-account-store.svelte';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PassportScanButton from '$lib/components/PassportScanButton.svelte';
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import CustomerAccountWidget from '$lib/features/customer-accounts/components/CustomerAccountWidget.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
@@ -381,14 +382,24 @@
         <CardContent class="space-y-4 divide-y divide-border">
           {#each applicants as applicant, index}
             <div class="pt-4 first:pt-0 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-bold text-primary">Applicant / Client #{index + 1}</span>
-                {#if applicants.length > 1}
-                  <Button onclick={() => removeApplicant(index)} type="button" variant="ghost" size="sm" class="h-7 px-2 text-destructive hover:bg-destructive/10 gap-1 text-xs">
-                    <Trash2 class="h-3.5 w-3.5" />
-                    <span>Remove</span>
-                  </Button>
-                {/if}
+                <div class="flex items-center gap-2">
+                  <PassportScanButton
+                    compact
+                    label="Scan Passport"
+                    onExtract={(ocr) => {
+                      if (ocr.prefix) applicant.prefix = ocr.prefix;
+                      if (ocr.fullName) applicant.name = ocr.fullName;
+                    }}
+                  />
+                  {#if applicants.length > 1}
+                    <Button onclick={() => removeApplicant(index)} type="button" variant="ghost" size="sm" class="h-7 px-2 text-destructive hover:bg-destructive/10 gap-1 text-xs">
+                      <Trash2 class="h-3.5 w-3.5" />
+                      <span>Remove</span>
+                    </Button>
+                  {/if}
+                </div>
               </div>
 
               <div class="grid grid-cols-12 gap-3">

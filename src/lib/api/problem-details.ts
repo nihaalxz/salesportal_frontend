@@ -66,7 +66,7 @@ export class NetworkError extends Error {
  */
 export function parseProblemDetails(status: number, body: any): ApiError {
   const title = body?.title || 'API Error';
-  const detail = body?.detail || 'An unexpected error occurred.';
+  const detail = body?.detail || body?.message || body?.Message || 'An unexpected error occurred.';
   const instance = body?.instance;
   const correlationId = body?.traceId || body?.correlationId;
 

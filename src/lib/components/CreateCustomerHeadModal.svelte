@@ -9,6 +9,7 @@
   import { Button } from '$lib/components/ui/button';
   import PhoneCodeSelect from '$lib/components/PhoneCodeSelect.svelte';
   import NationalitySelect from '$lib/components/NationalitySelect.svelte';
+  import PassportScanButton from '$lib/components/PassportScanButton.svelte';
   import { UserPlus, X, Loader2 } from 'lucide-svelte';
 
   let firstName = $state('');
@@ -130,6 +131,15 @@
             {errorMessage}
           </div>
         {/if}
+
+        <PassportScanButton
+          label="Scan Passport"
+          onExtract={(ocr) => {
+            if (ocr.firstName) firstName = ocr.firstName;
+            if (ocr.lastName) lastName = ocr.lastName;
+            if (ocr.nationality) nationality = ocr.nationality;
+          }}
+        />
 
         <div class="grid grid-cols-2 gap-4">
           <div class="space-y-1.5">

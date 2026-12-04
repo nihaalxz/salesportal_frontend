@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import PassportScanButton from '$lib/components/PassportScanButton.svelte';
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import MultiCountrySelect from '$lib/components/MultiCountrySelect.svelte';
   import CustomerAccountWidget from '$lib/features/customer-accounts/components/CustomerAccountWidget.svelte';
@@ -388,14 +389,24 @@
         <CardContent class="space-y-4 divide-y divide-border">
           {#each passengers as passenger, index}
             <div class="pt-4 first:pt-0 space-y-3">
-              <div class="flex items-center justify-between">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-xs font-bold text-primary">Applicant #{index + 1}</span>
-                {#if passengers.length > 1}
-                  <Button onclick={() => removePassenger(index)} type="button" variant="ghost" size="sm" class="h-7 px-2 text-destructive hover:bg-destructive/10 gap-1 text-xs">
-                    <Trash2 class="h-3.5 w-3.5" />
-                    <span>Remove</span>
-                  </Button>
-                {/if}
+                <div class="flex items-center gap-2">
+                  <PassportScanButton
+                    compact
+                    label="Scan Passport"
+                    onExtract={(ocr) => {
+                      if (ocr.prefix) passenger.prefix = ocr.prefix;
+                      if (ocr.fullName) passenger.passengerName = ocr.fullName;
+                    }}
+                  />
+                  {#if passengers.length > 1}
+                    <Button onclick={() => removePassenger(index)} type="button" variant="ghost" size="sm" class="h-7 px-2 text-destructive hover:bg-destructive/10 gap-1 text-xs">
+                      <Trash2 class="h-3.5 w-3.5" />
+                      <span>Remove</span>
+                    </Button>
+                  {/if}
+                </div>
               </div>
 
               <div class="grid grid-cols-12 gap-3">

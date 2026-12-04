@@ -5,6 +5,8 @@
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import CustomerAccountWidget from '$lib/features/customer-accounts/components/CustomerAccountWidget.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
+  import PassportScanButton from '$lib/components/PassportScanButton.svelte';
+  import type { PassportOcrResult } from '$lib/features/ocr/api/passport-ocr-api';
   import {
     createVisaBooking,
     getVisaCountries,
@@ -544,6 +546,27 @@
                   </Button>
                 {/if}
               </div>
+
+              <PassportScanButton
+                label="Scan & Attach Passport"
+                onExtract={(ocr: PassportOcrResult, file: File) => {
+                  if (ocr.prefix) applicant.prefix = ocr.prefix;
+                  if (ocr.firstName) applicant.fName = ocr.firstName;
+                  if (ocr.lastName) applicant.lName = ocr.lastName;
+                  if (ocr.dateOfBirth) applicant.dob = ocr.dateOfBirth;
+                  if (ocr.nationality) applicant.nationality = ocr.nationality;
+                  if (ocr.passportNumber) applicant.passportNo = ocr.passportNumber;
+                  applicant.passportFile = file;
+                  if (typeof document !== 'undefined' && typeof DataTransfer !== 'undefined') {
+                    const input = document.getElementById(`passFile_${index}`) as HTMLInputElement | null;
+                    if (input) {
+                      const dt = new DataTransfer();
+                      dt.items.add(file);
+                      input.files = dt.files;
+                    }
+                  }
+                }}
+              />
 
               <div class="grid grid-cols-12 gap-3">
                 <div class="col-span-3 sm:col-span-2 space-y-1.5">

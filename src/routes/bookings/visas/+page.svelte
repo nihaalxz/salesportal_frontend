@@ -197,10 +197,12 @@
             <option value="pending">Pending</option>
             <option value="document_update_requested">Document Update Requested</option>
             <option value="under review">Under Review</option>
+            <option value="operator work complete">Operator Work Complete</option>
             <option value="approved">Approved</option>
             <option value="completed">Completed</option>
             <option value="rejected">Rejected</option>
             <option value="cancelled">Cancelled</option>
+            <option value="Deal Cancelled">Deal Cancelled</option>
           </select>
         </div>
       </div>

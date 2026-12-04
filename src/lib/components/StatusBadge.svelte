@@ -1,4 +1,4 @@
-﻿<script lang="ts">
+<script lang="ts">
   import Badge from '$lib/components/ui/badge/badge.svelte';
 
   interface Props {
@@ -42,7 +42,12 @@
       case 'under_review':
       case 'under review':
         return { variant: 'warning' as const, label: 'Under Review' };
+      case 'operator_work_complete':
+      case 'operator work complete':
+        return { variant: 'warning' as const, label: 'Operator Work Complete' };
       case 'cancelled':
+      case 'deal_cancelled':
+      case 'deal cancelled':
       case 'failed':
       case 'rejected':
       case 'overdue':

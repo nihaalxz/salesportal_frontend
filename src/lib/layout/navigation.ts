@@ -12,7 +12,8 @@ import {
   Receipt,
   FileSpreadsheet,
   UserCog,
-  Scale
+  Scale,
+  Mail
 } from 'lucide-svelte';
 import type { Component } from 'svelte';
 
@@ -50,6 +51,13 @@ export const navigationConfig: NavItem[] = [
     icon: Sparkles,
     permission: 'read:leads',
     colorClass: 'text-violet-500 dark:text-violet-400'
+  },
+  {
+    label: 'Email',
+    route: '/email',
+    icon: Mail,
+    permission: 'read:dashboard',
+    colorClass: 'text-blue-500 dark:text-blue-400'
   },
   {
     label: 'Receipts history',
