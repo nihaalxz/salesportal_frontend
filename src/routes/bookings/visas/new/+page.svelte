@@ -549,6 +549,7 @@
 
               <PassportScanButton
                 label="Scan & Attach Passport"
+                file={applicant.passportFile}
                 onExtract={(ocr: PassportOcrResult, file: File) => {
                   if (ocr.prefix) applicant.prefix = ocr.prefix;
                   if (ocr.firstName) applicant.fName = ocr.firstName;

@@ -1,17 +1,20 @@
 <script lang="ts">
-  import { ScanLine, Loader2, CheckCircle2, AlertTriangle, AlertCircle } from 'lucide-svelte';
+  import { onDestroy } from 'svelte';
+  import { ScanLine, Loader2, CheckCircle2, AlertTriangle, AlertCircle, Eye, X, ExternalLink } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import { extractPassportData, type PassportOcrResult } from '$lib/features/ocr/api/passport-ocr-api';
 
   interface Props {
     label?: string;
     compact?: boolean;
+    file?: File | null;
     onExtract: (result: PassportOcrResult, file: File) => void;
   }
 
   let {
     label = 'Scan Passport (Auto-Fill)',
     compact = false,
+    file = null,
     onExtract
   }: Props = $props();
 
@@ -19,19 +22,45 @@
   let scanning = $state(false);
   let errorMsg = $state('');
   let lastResult = $state<PassportOcrResult | null>(null);
+  let scannedFile = $state<File | null>(null);
+  let showPreview = $state(false);
+  let objectUrl = $state<string | null>(null);
+
+  const activeFile = $derived(scannedFile ?? file ?? null);
+  const isPdf = $derived(
+    Boolean(activeFile && (activeFile.type === 'application/pdf' || activeFile.name.toLowerCase().endsWith('.pdf')))
+  );
+
+  $effect(() => {
+    const f = activeFile;
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+      objectUrl = null;
+    }
+    if (f && typeof URL !== 'undefined') {
+      objectUrl = URL.createObjectURL(f);
+    }
+  });
+
+  onDestroy(() => {
+    if (objectUrl) {
+      URL.revokeObjectURL(objectUrl);
+    }
+  });
 
   async function handleFileChange(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
+    const chosen = input.files?.[0];
     input.value = '';
-    if (!file) return;
+    if (!chosen) return;
 
+    scannedFile = chosen;
     scanning = true;
     errorMsg = '';
     try {
-      const res = await extractPassportData(file);
+      const res = await extractPassportData(chosen);
       lastResult = res;
-      onExtract(res, file);
+      onExtract(res, chosen);
     } catch (err: any) {
       lastResult = null;
       errorMsg = err?.detail || err?.message || 'Unable to read passport file.';
@@ -51,23 +80,38 @@
 
 {#if compact}
   <div class="inline-flex flex-col items-end gap-1">
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      disabled={scanning}
-      onclick={() => fileInput?.click()}
-      class="h-7 px-2 text-[11px] gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
-      title="Upload JPG, PNG, WEBP, or PDF passport copy to auto-fill"
-    >
-      {#if scanning}
-        <Loader2 class="h-3 w-3 animate-spin" />
-        <span>Scanning...</span>
-      {:else}
-        <ScanLine class="h-3 w-3" />
-        <span>{label}</span>
+    <div class="inline-flex items-center gap-1.5">
+      {#if activeFile && objectUrl}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onclick={() => (showPreview = true)}
+          class="h-7 px-2 text-[11px] gap-1 border-border text-foreground hover:bg-muted"
+          title="View uploaded passport to crosscheck"
+        >
+          <Eye class="h-3 w-3" />
+          <span>View</span>
+        </Button>
       {/if}
-    </Button>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={scanning}
+        onclick={() => fileInput?.click()}
+        class="h-7 px-2 text-[11px] gap-1.5 border-primary/30 text-primary hover:bg-primary/10"
+        title="Upload JPG, PNG, WEBP, or PDF passport copy to auto-fill"
+      >
+        {#if scanning}
+          <Loader2 class="h-3 w-3 animate-spin" />
+          <span>Scanning...</span>
+        {:else}
+          <ScanLine class="h-3 w-3" />
+          <span>{label}</span>
+        {/if}
+      </Button>
+    </div>
     {#if errorMsg}
       <span class="text-[10px] text-destructive max-w-[220px] text-right">{errorMsg}</span>
     {:else if lastResult}
@@ -93,7 +137,7 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         {#if lastResult}
           <span
             class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold {lastResult.mrzVerified
@@ -108,6 +152,20 @@
               <span>Review Extracted Fields</span>
             {/if}
           </span>
+        {/if}
+
+        {#if activeFile && objectUrl}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onclick={() => (showPreview = true)}
+            class="h-7 px-2.5 text-xs gap-1.5 bg-background border-border text-foreground hover:bg-muted"
+            title="View passport document to crosscheck details"
+          >
+            <Eye class="h-3.5 w-3.5" />
+            <span>View</span>
+          </Button>
         {/if}
 
         <Button
@@ -146,5 +204,116 @@
         </div>
       </div>
     {/if}
+  </div>
+{/if}
+
+<!-- Crosscheck Document Preview Modal -->
+{#if showPreview && activeFile && objectUrl}
+  <div
+    class="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
+    role="dialog"
+    tabindex="-1"
+    aria-modal="true"
+    aria-label="Passport Document Preview"
+    onclick={(e) => { if (e.target === e.currentTarget) showPreview = false; }}
+    onkeydown={(e) => { if (e.key === 'Escape') showPreview = false; }}
+  >
+    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-5xl max-h-[90vh] overflow-hidden flex flex-col">
+      <div class="px-5 py-3 border-b border-border flex items-center justify-between bg-muted/20">
+        <div class="flex items-center gap-2 min-w-0">
+          <Eye class="h-4 w-4 text-primary shrink-0" />
+          <h3 class="font-bold text-sm text-foreground truncate">Crosscheck Passport: {activeFile.name}</h3>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <a
+            href={objectUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-border hover:bg-muted text-xs font-medium text-foreground"
+          >
+            <ExternalLink class="h-3.5 w-3.5" />
+            <span>Open Full</span>
+          </a>
+          <button
+            type="button"
+            onclick={() => (showPreview = false)}
+            class="h-7 w-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer"
+            aria-label="Close preview"
+          >
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      <div class="flex-1 min-h-0 grid grid-cols-1 {lastResult ? 'lg:grid-cols-12' : ''} overflow-hidden">
+        <div class="{lastResult ? 'lg:col-span-8' : ''} bg-muted/30 flex items-center justify-center overflow-auto p-4 min-h-[380px] max-h-[75vh]">
+          {#if isPdf}
+            <iframe
+              title="Passport PDF preview"
+              src={objectUrl}
+              class="w-full h-[68vh] border-0 rounded bg-white"
+            ></iframe>
+          {:else}
+            <img
+              src={objectUrl}
+              alt="Uploaded passport preview"
+              class="max-w-full max-h-[70vh] object-contain rounded border border-border bg-white shadow-sm"
+            />
+          {/if}
+        </div>
+
+        {#if lastResult}
+          <div class="lg:col-span-4 border-t lg:border-t-0 lg:border-l border-border p-4 overflow-y-auto space-y-3 text-xs bg-card">
+            <div class="flex items-center justify-between">
+              <span class="font-bold text-foreground">Extracted Fields</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold {lastResult.mrzVerified ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'}">
+                {lastResult.mrzVerified ? 'MRZ Verified' : 'Check Manually'}
+              </span>
+            </div>
+
+            <div class="space-y-2 divide-y divide-border/60">
+              <div class="pt-1 flex justify-between gap-2">
+                <span class="text-muted-foreground">Prefix</span>
+                <span class="font-semibold text-foreground">{lastResult.prefix || '-'}</span>
+              </div>
+              <div class="pt-2 flex justify-between gap-2">
+                <span class="text-muted-foreground">First Name</span>
+                <span class="font-semibold text-foreground text-right">{lastResult.firstName || '-'}</span>
+              </div>
+              <div class="pt-2 flex justify-between gap-2">
+                <span class="text-muted-foreground">Last Name</span>
+                <span class="font-semibold text-foreground text-right">{lastResult.lastName || '-'}</span>
+              </div>
+              <div class="pt-2 flex justify-between gap-2">
+                <span class="text-muted-foreground">Passport No</span>
+                <span class="font-mono font-bold text-foreground">{lastResult.passportNumber || '-'}</span>
+              </div>
+              <div class="pt-2 flex justify-between gap-2">
+                <span class="text-muted-foreground">Date of Birth</span>
+                <span class="font-semibold text-foreground">{lastResult.dateOfBirth || '-'}</span>
+              </div>
+              <div class="pt-2 flex justify-between gap-2">
+                <span class="text-muted-foreground">Expiry Date</span>
+                <span class="font-semibold {lastResult.isExpired ? 'text-destructive' : lastResult.expiresWithinSixMonths ? 'text-amber-600' : 'text-foreground'}">
+                  {lastResult.expiryDate || '-'}
+                </span>
+              </div>
+              <div class="pt-2 flex justify-between gap-2">
+                <span class="text-muted-foreground">Nationality</span>
+                <span class="font-semibold text-foreground">{lastResult.nationality || lastResult.nationalityCode || '-'}</span>
+              </div>
+            </div>
+
+            {#if lastResult.warnings.length > 0}
+              <div class="p-2.5 rounded border text-[11px] {lastResult.isExpired ? 'bg-destructive/10 text-destructive border-destructive/25' : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25'}">
+                {#each lastResult.warnings as w}
+                  <div>{w}</div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {/if}
+      </div>
+    </div>
   </div>
 {/if}

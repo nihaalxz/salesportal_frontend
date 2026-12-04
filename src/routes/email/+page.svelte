@@ -124,7 +124,7 @@
   let composeError = $state('');
   let actionToast = $state('');
 
-  // AI Draft Assistant (Local Ollama)
+  // AI Draft Assistant (Texas AI)
   let showAiPanel = $state(true);
   let aiStatus = $state<AiEmailStatus | null>(null);
   let loadingAiStatus = $state(false);
@@ -153,10 +153,10 @@
     } catch {
       aiStatus = {
         isAvailable: false,
-        endpoint: 'http://localhost:11434',
-        configuredModel: 'llama3.2',
+        endpoint: '',
+        configuredModel: 'Texas AI',
         availableModels: [],
-        error: 'Unable to check Ollama status.'
+        error: 'Unable to check Texas AI status.'
       };
     } finally {
       loadingAiStatus = false;
@@ -195,7 +195,7 @@
       } else {
         composeBody = res.body;
       }
-      showToast(`Drafted with ${res.modelUsed}`);
+      showToast('Drafted with Texas AI');
     } catch (err: any) {
       aiError = err?.detail || err?.message || 'AI generation failed.';
     } finally {
@@ -1254,7 +1254,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-[11px] font-semibold text-violet-700 dark:text-violet-300">
                 <Sparkles class="h-3.5 w-3.5" />
-                <span>Ollama AI Draft</span>
+                <span>Texas AI Draft</span>
                 {#if loadingAiStatus}
                   <span class="text-muted-foreground font-normal">· Checking...</span>
                 {:else if aiStatus?.isAvailable}
@@ -1274,17 +1274,6 @@
               </div>
 
               <div class="flex items-center gap-1.5">
-                {#if (aiStatus?.availableModels?.length ?? 0) > 0}
-                  <select
-                    aria-label="Ollama model"
-                    bind:value={aiModel}
-                    class="h-6 rounded border border-border bg-background px-1.5 text-[11px] text-foreground"
-                  >
-                    {#each aiStatus?.availableModels ?? [] as m}
-                      <option value={m}>{m}</option>
-                    {/each}
-                  </select>
-                {/if}
                 <select
                   aria-label="Email tone"
                   bind:value={aiTone}
@@ -1304,7 +1293,7 @@
               </div>
             {:else if aiStatus && !aiStatus.isAvailable}
               <div class="text-[11px] text-amber-700 dark:text-amber-300">
-                Ollama not detected at <code class="font-mono">{aiStatus.endpoint}</code>. Install/start Ollama (`ollama pull {aiStatus.configuredModel}`) to use local AI drafting.
+                Texas AI is currently offline. Start the AI service or click Retry.
               </div>
             {/if}
 
