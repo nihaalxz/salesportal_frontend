@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
   import { ScanLine, Loader2, CheckCircle2, AlertTriangle, AlertCircle, Eye, X, ExternalLink } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
   import { extractPassportData, type PassportOcrResult } from '$lib/features/ocr/api/passport-ocr-api';
@@ -33,19 +32,15 @@
 
   $effect(() => {
     const f = activeFile;
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
+    if (!f || typeof URL === 'undefined') {
       objectUrl = null;
+      return;
     }
-    if (f && typeof URL !== 'undefined') {
-      objectUrl = URL.createObjectURL(f);
-    }
-  });
-
-  onDestroy(() => {
-    if (objectUrl) {
-      URL.revokeObjectURL(objectUrl);
-    }
+    const url = URL.createObjectURL(f);
+    objectUrl = url;
+    return () => {
+      URL.revokeObjectURL(url);
+    };
   });
 
   async function handleFileChange(e: Event) {
