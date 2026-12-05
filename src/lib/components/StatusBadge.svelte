@@ -45,6 +45,9 @@
       case 'operator_work_complete':
       case 'operator work complete':
         return { variant: 'warning' as const, label: 'Operator Work Complete' };
+      case 'reject_pending':
+      case 'reject pending':
+        return { variant: 'warning' as const, label: 'Reject Pending' };
       case 'cancelled':
       case 'deal_cancelled':
       case 'deal cancelled':
