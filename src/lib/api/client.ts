@@ -67,8 +67,8 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   }
 
   // Inspect content type
-  const contentType = response.headers.get('content-type') || '';
-  const isJson = contentType.includes('application/json');
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  const isJson = contentType.includes('application/json') || contentType.includes('+json');
 
   if (!response.ok) {
     let errorBody: any = null;

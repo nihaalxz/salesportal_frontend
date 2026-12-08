@@ -81,6 +81,23 @@ describe('API Client', () => {
     ).rejects.toThrow(AuthenticationError);
   });
 
+  it('should parse application/problem+json error bodies instead of dropping detail', async () => {
+    globalFetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 502,
+      headers: new Headers({ 'content-type': 'application/problem+json; charset=utf-8' }),
+      json: async () => ({ title: 'Send Email Failed', detail: 'SMTP error: 550 Sender verify failed' })
+    } as Response);
+
+    await expect(
+      apiFetch('/api/sales/email/messages/send', { baseUrl: 'http://localhost:8000', method: 'POST' })
+    ).rejects.toMatchObject({
+      status: 502,
+      title: 'Send Email Failed',
+      detail: 'SMTP error: 550 Sender verify failed'
+    });
+  });
+
   it('should throw NetworkError on connection failure', async () => {
     globalFetchMock.mockRejectedValueOnce(new Error('Failed to fetch'));
 
