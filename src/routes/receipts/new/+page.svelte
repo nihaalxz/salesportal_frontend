@@ -4,8 +4,7 @@
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import { lookupHeads } from '$lib/features/heads/api/heads-api';
-  import { createReceipt, getBanks } from '$lib/features/receipts/api/receipts-api';
-  import type { BankResponse } from '$lib/features/receipts/api/receipts-api';
+  import { createReceipt } from '$lib/features/receipts/api/receipts-api';
   import { customerAccountStore } from '$lib/features/customer-accounts/stores/customer-account-store.svelte';
   import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -29,8 +28,6 @@
 
   let amount = $state<number>(0);
   let paymentMode = $state('cash'); // cash, online
-  let selectedBankId = $state<number>(0);
-  let selectedBankName = $state('');
   let narration = $state('');
   let paymentProof = $state<string | null>(null);
   let paymentProofFile = $state<File | null>(null);
@@ -51,19 +48,9 @@
     }
   }
 
-  let banks = $state<BankResponse[]>([]);
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
   let validationErrors = $state<Record<string, string[]>>({});
-
-  // Load banks on init
-  $effect(() => {
-    getBanks().then(res => {
-      banks = res;
-    }).catch(err => {
-      console.error('Failed to load banks', err);
-    });
-  });
 
   // Search heads filtered by clientType
   async function searchHeads(term: string) {
@@ -101,8 +88,8 @@
         bookingId: null,
         amount,
         paymentMode,
-        bankId: paymentMode === 'online' && selectedBankId > 0 ? selectedBankId : null,
-        bankName: paymentMode === 'online' ? selectedBankName : null,
+        bankId: null,
+        bankName: null,
         paymentProof
       };
 
@@ -234,29 +221,6 @@
               </label>
             </div>
           </div>
-
-          <!-- Receiving Bank Select if Online -->
-          {#if paymentMode === 'online'}
-            <div class="space-y-1.5 pt-1">
-              <label for="bankSelect" class="text-xs font-semibold text-muted-foreground">Receiving Bank *</label>
-              <select 
-                id="bankSelect" 
-                value={selectedBankId} 
-                onchange={(e) => {
-                  selectedBankId = parseInt(e.currentTarget.value, 10);
-                  const bank = banks.find(b => b.id === selectedBankId);
-                  selectedBankName = bank ? bank.bankName : '';
-                }}
-                class="w-full text-xs bg-background border border-border rounded px-3 py-2 text-foreground focus:outline-none font-semibold cursor-pointer" 
-                required
-              >
-                <option value={0}>-- Select Bank Account --</option>
-                {#each banks as b}
-                  <option value={b.id}>{b.bankName} ({b.accountNumber})</option>
-                {/each}
-              </select>
-            </div>
-          {/if}
 
           <!-- Payment Proof Upload -->
           <div class="space-y-1.5 pt-2 border-t border-border">

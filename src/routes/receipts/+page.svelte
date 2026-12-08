@@ -17,6 +17,7 @@
     CreditCard, 
     ShieldAlert,
     RefreshCw,
+    Plus,
     CheckCircle,
     Eye,
     AlertCircle
@@ -101,7 +102,12 @@
   });
 </script>
 
-<PageHeader title="Receipts history" description="View payments received and balance allocations." />
+<PageHeader title="Receipts history" description="View payments received and balance allocations.">
+  <Button onclick={() => goto('/receipts/new')} class="gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground">
+    <Plus class="h-4 w-4" />
+    <span>New Receipt</span>
+  </Button>
+</PageHeader>
 
 <div class="space-y-6">
   <!-- Search -->
@@ -146,9 +152,15 @@
           {#if searchInput}
             No payment receipts match your search terms.
           {:else}
-            You have no payment receipts logged in the system.
+            You have no payment receipts logged in the system. Create a new receipt to record a payment.
           {/if}
         </p>
+        {#if !searchInput}
+          <Button onclick={() => goto('/receipts/new')} class="mt-4 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground" size="sm">
+            <Plus class="h-4 w-4" />
+            <span>New Receipt</span>
+          </Button>
+        {/if}
       </CardContent>
     </Card>
 
