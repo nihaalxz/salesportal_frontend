@@ -73,6 +73,7 @@ export interface ApplicationProfitItem {
   isSettled: boolean;
   costSource: string;
   createdAt: string;
+  finalizedAt?: string | null;
   detailUrl: string;
 }
 
@@ -252,6 +253,7 @@ export async function fetchSalesmanApplicationProfitList(): Promise<ApplicationP
         isSettled,
         costSource,
         createdAt: booking.createdAt || profitRec?.bookingCreatedAt || profitRec?.createdAt || new Date().toISOString(),
+        finalizedAt: isSettled ? (profitRec?.finalizedAt || profitRec?.updatedAt || null) : null,
         detailUrl: getDetailUrl(serviceType, bookingId)
       });
     }
@@ -303,6 +305,7 @@ export async function fetchSalesmanApplicationProfitList(): Promise<ApplicationP
         isSettled: true,
         costSource,
         createdAt: r.bookingCreatedAt || r.createdAt || new Date().toISOString(),
+        finalizedAt: r.finalizedAt || r.updatedAt || null,
         detailUrl: getDetailUrl(serviceType, bookingId)
       });
     }

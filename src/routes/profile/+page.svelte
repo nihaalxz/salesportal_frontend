@@ -165,20 +165,26 @@
     };
   }
 
+  function isUtcDateInRange(rawDate: string | null | undefined, startDateStr: string, endDateStr: string): boolean {
+    const parsed = parseDate(rawDate);
+    if (!parsed) return false;
+    const itemDateStr = getUtcDateString(parsed);
+    if (startDateStr && itemDateStr < startDateStr) return false;
+    if (endDateStr && itemDateStr > endDateStr) return false;
+    return true;
+  }
+
   const currentMonthQuotaMetrics = $derived.by(() => {
     const { startDate, endDate } = getUtcThisMonthRange();
     let volume = 0;
     let finalizedProfit = 0;
 
     for (const item of allApplications) {
-      const parsed = parseDate(item.createdAt);
-      if (!parsed) continue;
-      const itemDateStr = getUtcDateString(parsed);
-      if (itemDateStr >= startDate && itemDateStr <= endDate) {
+      if (isUtcDateInRange(item.createdAt, startDate, endDate)) {
         volume += item.payableAmount;
-        if (item.isSettled) {
-          finalizedProfit += item.profitAmount;
-        }
+      }
+      if (item.isSettled && isUtcDateInRange(item.finalizedAt || item.createdAt, startDate, endDate)) {
+        finalizedProfit += item.profitAmount;
       }
     }
 
@@ -489,20 +495,8 @@
     return { startDateStr: thisMonth.startDate, endDateStr: thisMonth.endDate, label: 'This Month' };
   });
 
-  const filteredApplications = $derived.by(() => {
+  const matchingMetaApplications = $derived.by(() => {
     let list = allApplications;
-    const { startDateStr, endDateStr } = dateRange;
-
-    if (startDateStr || endDateStr) {
-      list = list.filter(item => {
-        const parsed = parseDate(item.createdAt);
-        if (!parsed) return false;
-        const itemDateStr = getUtcDateString(parsed);
-        if (startDateStr && itemDateStr < startDateStr) return false;
-        if (endDateStr && itemDateStr > endDateStr) return false;
-        return true;
-      });
-    }
 
     if (selectedServiceFilter !== 'All') {
       list = list.filter(item => item.serviceType.toLowerCase() === selectedServiceFilter.toLowerCase());
@@ -510,7 +504,7 @@
 
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase().trim();
-      list = list.filter(item => 
+      list = list.filter(item =>
         item.documentNumber.toLowerCase().includes(term) ||
         item.clientName.toLowerCase().includes(term) ||
         item.serviceType.toLowerCase().includes(term)
@@ -520,27 +514,45 @@
     return list;
   });
 
+  const filteredApplications = $derived.by(() => {
+    const { startDateStr, endDateStr } = dateRange;
+    if (!startDateStr && !endDateStr) return matchingMetaApplications;
+
+    return matchingMetaApplications.filter(item =>
+      isUtcDateInRange(item.createdAt, startDateStr, endDateStr) ||
+      (item.isSettled && isUtcDateInRange(item.finalizedAt || item.createdAt, startDateStr, endDateStr))
+    );
+  });
+
   const filteredSummary = $derived.by(() => {
-    const totalSales = filteredApplications.reduce((sum, item) => sum + item.payableAmount, 0);
-    const totalCost = filteredApplications.reduce((sum, item) => sum + item.supplierCost, 0);
-    const settledProfit = filteredApplications
-      .filter(i => i.isSettled)
-      .reduce((sum, item) => sum + item.profitAmount, 0);
-    const totalBookings = filteredApplications.length;
-    const settledBookings = filteredApplications.filter(i => i.isSettled).length;
+    const { startDateStr, endDateStr } = dateRange;
+    const bookedInRange = (item: ApplicationProfitItem) =>
+      (!startDateStr && !endDateStr) || isUtcDateInRange(item.createdAt, startDateStr, endDateStr);
+    const closedInRange = (item: ApplicationProfitItem) =>
+      item.isSettled && ((!startDateStr && !endDateStr) || isUtcDateInRange(item.finalizedAt || item.createdAt, startDateStr, endDateStr));
+
+    const bookedList = matchingMetaApplications.filter(bookedInRange);
+    const closedList = matchingMetaApplications.filter(closedInRange);
+
+    const totalSales = bookedList.reduce((sum, item) => sum + item.payableAmount, 0);
+    const totalCost = bookedList.reduce((sum, item) => sum + item.supplierCost, 0);
+    const settledProfit = closedList.reduce((sum, item) => sum + item.profitAmount, 0);
+    const totalBookings = bookedList.length;
+    const settledBookings = closedList.length;
 
     const serviceTypes = ['Visa', 'VFS', 'Flight', 'Hotel', 'Transport', 'Holiday', 'Other'] as const;
     const breakdown = serviceTypes.map(st => {
-      const matching = filteredApplications.filter(a => a.serviceType.toLowerCase() === st.toLowerCase());
+      const matchingBooked = bookedList.filter(a => a.serviceType.toLowerCase() === st.toLowerCase());
+      const matchingClosed = closedList.filter(a => a.serviceType.toLowerCase() === st.toLowerCase());
       return {
         serviceType: st,
-        bookingCount: matching.length,
-        finalizedCount: matching.filter(m => m.isSettled).length,
-        payableAmount: matching.reduce((sum, m) => sum + m.payableAmount, 0),
-        supplierCost: matching.reduce((sum, m) => sum + m.supplierCost, 0),
-        profitAmount: matching.filter(m => m.isSettled).reduce((sum, m) => sum + m.profitAmount, 0)
+        bookingCount: matchingBooked.length,
+        finalizedCount: matchingClosed.length,
+        payableAmount: matchingBooked.reduce((sum, m) => sum + m.payableAmount, 0),
+        supplierCost: matchingBooked.reduce((sum, m) => sum + m.supplierCost, 0),
+        profitAmount: matchingClosed.reduce((sum, m) => sum + m.profitAmount, 0)
       };
-    }).filter(b => b.bookingCount > 0);
+    }).filter(b => b.bookingCount > 0 || b.finalizedCount > 0);
 
     return {
       totalSales,
@@ -1133,7 +1145,12 @@
                         </td>
 
                         <td class="py-3 px-3.5 text-muted-foreground whitespace-nowrap font-mono text-[11px]">
-                          {formatDate(app.createdAt)}
+                          <div>{formatDate(app.createdAt)}</div>
+                          {#if app.isSettled && app.finalizedAt}
+                            <div class="text-[10px] text-emerald-600 dark:text-emerald-400">
+                              Closed: {formatDate(app.finalizedAt)}
+                            </div>
+                          {/if}
                         </td>
 
                         <td class="py-3 px-3.5 text-right font-mono font-semibold text-foreground">

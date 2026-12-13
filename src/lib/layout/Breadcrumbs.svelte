@@ -10,6 +10,7 @@
     quotations: 'Quotations',
     heads: 'Heads',
     bookings: 'Bookings',
+    all: 'All Bookings',
     flights: 'Flight Tickets',
     hotels: 'Hotel Bookings',
     visas: 'Visa Services',

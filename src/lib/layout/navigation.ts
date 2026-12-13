@@ -13,7 +13,8 @@ import {
   FileSpreadsheet,
   UserCog,
   Scale,
-  Mail
+  Mail,
+  Layers
 } from 'lucide-svelte';
 import type { Component } from 'svelte';
 
@@ -81,6 +82,12 @@ export const navigationConfig: NavItem[] = [
     permission: 'read:bookings',
     colorClass: 'text-sky-500 dark:text-sky-400',
     children: [
+      {
+        label: 'All Bookings',
+        route: '/bookings/all',
+        icon: Layers,
+        colorClass: 'text-sky-600 dark:text-sky-400'
+      },
       {
         label: 'Flight Tickets',
         route: '/bookings/flights',

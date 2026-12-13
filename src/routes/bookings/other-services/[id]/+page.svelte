@@ -4,7 +4,17 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
-  import { getOtherServiceById, type OtherServiceDetail } from '$lib/features/other-services/api/other-services-api';
+  import {
+    getOtherServiceById,
+    uploadOtherServiceDocuments,
+    deleteOtherServiceDocument,
+    formatFileSize,
+    type OtherServiceDetail
+  } from '$lib/features/other-services/api/other-services-api';
+  import MultiDocumentUpload, {
+    resolveDocumentType,
+    type QueuedDocumentItem
+  } from '$lib/components/MultiDocumentUpload.svelte';
   import { getSuppliers, getBanks, type SupplierResponse, type BankResponse } from '$lib/features/receipts/api/receipts-api';
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
@@ -25,7 +35,10 @@
     Users,
     Eye,
     Printer,
-    RotateCcw
+    RotateCcw,
+    Trash2,
+    Upload,
+    Loader2
   } from 'lucide-svelte';
   import { getFileUrl } from '$lib/api/client';
   import { printInvoice } from '$lib/utils/print-invoice';
@@ -37,6 +50,10 @@
   let booking = $state<OtherServiceDetail | null>(null);
   let suppliers = $state<SupplierResponse[]>([]);
   let banks = $state<BankResponse[]>([]);
+  let pendingDocuments = $state<QueuedDocumentItem[]>([]);
+  let uploadingDocs = $state(false);
+  let deletingDocId = $state<number | null>(null);
+  let docActionError = $state('');
 
   let salesReturnAmt = $derived((booking as any)?.salesReturnAmount ?? 0);
   let purchaseReturnAmt = $derived((booking as any)?.purchaseReturnAmount ?? 0);
@@ -95,6 +112,50 @@
     if (!bankId) return '';
     const found = banks.find(b => b.id === bankId);
     return found ? (found.bankName || (found as any).name) : `Bank #${bankId}`;
+  }
+
+  async function handleUploadMoreDocuments() {
+    if (!booking || booking.id == null || pendingDocuments.length === 0) return;
+    uploadingDocs = true;
+    docActionError = '';
+    try {
+      const payload = pendingDocuments.map((item) => ({
+        file: item.file,
+        documentType: resolveDocumentType(item)
+      }));
+      const added = await uploadOtherServiceDocuments(booking.id, payload);
+      booking = {
+        ...booking,
+        documents: [...(booking.documents || []), ...added]
+      };
+      for (const item of pendingDocuments) {
+        if (item.previewUrl && typeof URL !== 'undefined') {
+          URL.revokeObjectURL(item.previewUrl);
+        }
+      }
+      pendingDocuments = [];
+    } catch (err: any) {
+      docActionError = err.detail || err.message || 'Failed to upload documents.';
+    } finally {
+      uploadingDocs = false;
+    }
+  }
+
+  async function handleDeleteDocument(documentId: number) {
+    if (!booking || booking.id == null) return;
+    deletingDocId = documentId;
+    docActionError = '';
+    try {
+      await deleteOtherServiceDocument(booking.id, documentId);
+      booking = {
+        ...booking,
+        documents: (booking.documents || []).filter((d) => d.id !== documentId)
+      };
+    } catch (err: any) {
+      docActionError = err.detail || err.message || 'Failed to delete document.';
+    } finally {
+      deletingDocId = null;
+    }
   }
 </script>
 
@@ -223,13 +284,22 @@
         </CardContent>
       </Card>
 
-      {#if booking.paymentProof}
-        <Card class="bg-card">
-          <CardHeader class="pb-2">
-            <CardTitle class="text-base">Uploaded Attachments</CardTitle>
-          </CardHeader>
-          <CardContent class="space-y-4 text-sm">
-            <div class="flex items-center justify-between bg-muted/20 p-3 rounded">
+      <!-- Supporting Documents & Attachments -->
+      <Card class="bg-card">
+        <CardHeader class="pb-2">
+          <CardTitle class="text-base">Supporting Documents ({(booking.documents?.length || 0) + (booking.paymentProof ? 1 : 0)})</CardTitle>
+          <CardDescription>Dummy tickets, NOCs, travel insurance, and payment attachments.</CardDescription>
+        </CardHeader>
+        <CardContent class="space-y-4 text-sm">
+          {#if docActionError}
+            <Alert.Root variant="destructive">
+              <AlertCircle class="h-4 w-4" />
+              <Alert.Description class="text-xs">{docActionError}</Alert.Description>
+            </Alert.Root>
+          {/if}
+
+          {#if booking.paymentProof}
+            <div class="flex items-center justify-between bg-muted/20 p-3 rounded border border-border/60">
               <div>
                 <span class="font-medium text-foreground block">Payment Proof</span>
                 <span class="text-xs text-muted-foreground">Uploaded payment proof document</span>
@@ -241,9 +311,75 @@
                 </Button>
               </div>
             </div>
-          </CardContent>
-        </Card>
-      {/if}
+          {/if}
+
+          {#if booking.documents && booking.documents.length > 0}
+            <div class="space-y-2">
+              {#each booking.documents as doc (doc.id)}
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-muted/20 p-3 rounded border border-border/60">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-primary/10 text-primary border border-primary/20">
+                        {doc.documentType}
+                      </span>
+                      <span class="font-medium text-foreground text-xs truncate" title={doc.fileName}>{doc.fileName}</span>
+                    </div>
+                    <span class="text-[11px] text-muted-foreground font-mono mt-1 block">
+                      {formatFileSize(doc.fileSizeBytes)}
+                    </span>
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <Button size="sm" variant="outline" href={getFileUrl(doc.documentPath)} target="_blank" class="gap-1 h-8 text-xs">
+                      <Eye class="h-3.5 w-3.5" />
+                      <span>View</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      class="h-8 px-2 text-destructive hover:bg-destructive/10"
+                      disabled={deletingDocId === doc.id}
+                      aria-label={`Delete ${doc.fileName}`}
+                      onclick={() => handleDeleteDocument(doc.id)}
+                    >
+                      {#if deletingDocId === doc.id}
+                        <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                      {:else}
+                        <Trash2 class="h-3.5 w-3.5" />
+                      {/if}
+                    </Button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {:else if !booking.paymentProof}
+            <p class="text-xs text-muted-foreground italic">No documents uploaded for this booking yet.</p>
+          {/if}
+
+          <div class="pt-3 border-t border-border space-y-3">
+            <p class="text-xs font-semibold text-foreground">Attach Additional Documents</p>
+            <MultiDocumentUpload bind:items={pendingDocuments} disabled={uploadingDocs} />
+            {#if pendingDocuments.length > 0}
+              <div class="flex justify-end">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={uploadingDocs}
+                  onclick={handleUploadMoreDocuments}
+                  class="gap-1.5"
+                >
+                  {#if uploadingDocs}
+                    <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                    <span>Uploading...</span>
+                  {:else}
+                    <Upload class="h-3.5 w-3.5" />
+                    <span>Upload {pendingDocuments.length} File{pendingDocuments.length === 1 ? '' : 's'}</span>
+                  {/if}
+                </Button>
+              </div>
+            {/if}
+          </div>
+        </CardContent>
+      </Card>
 
       <!-- Clients Table -->
       <Card class="bg-card">

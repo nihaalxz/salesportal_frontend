@@ -6,7 +6,15 @@
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import CustomerAccountWidget from '$lib/features/customer-accounts/components/CustomerAccountWidget.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
-  import { createOtherService, type HeadLookup } from '$lib/features/other-services/api/other-services-api';
+  import {
+    createOtherService,
+    uploadOtherServiceDocuments,
+    type HeadLookup
+  } from '$lib/features/other-services/api/other-services-api';
+  import MultiDocumentUpload, {
+    resolveDocumentType,
+    type QueuedDocumentItem
+  } from '$lib/components/MultiDocumentUpload.svelte';
   import { lookupHeads as lookupHeadsApi } from '$lib/features/heads/api/heads-api';
   import { getBanks, getSuppliers, type BankResponse } from '$lib/features/receipts/api/receipts-api';
   import { Button } from '$lib/components/ui/button';
@@ -74,6 +82,9 @@
   let successMsg = $state('');
   let errorMsg = $state('');
   let validationErrors = $state<Record<string, string[]>>({});
+  let documentItems = $state<QueuedDocumentItem[]>([]);
+  let pendingUploadBooking = $state<{ id: number; documentNumber: string } | null>(null);
+  let retryingUpload = $state(false);
 
   const prefixes = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.'];
 
@@ -125,8 +136,68 @@
     headId = head.id ?? null;
   }
 
+  function clearQueuedDocuments() {
+    for (const item of documentItems) {
+      if (item.previewUrl && typeof URL !== 'undefined') {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+    }
+    documentItems = [];
+  }
+
+  function resetFormForNextEntry(docNumber: string, uploadedCount: number) {
+    if (headId) customerAccountStore.invalidate(headId);
+    successMsg =
+      uploadedCount > 0
+        ? `Booking ${docNumber} and ${uploadedCount} supporting document${uploadedCount === 1 ? '' : 's'} successfully created! Ready for next entry.`
+        : `Booking ${docNumber} successfully created! Ready for next entry.`;
+
+    applicants = [{ prefix: 'Mr.', name: '' }];
+    serviceName = '';
+    narration = '';
+    expectedSupplierCost = 0;
+    amount = '';
+    isInhouse = true;
+    supplierId = null;
+    paymentMethod = 'credit';
+    bankId = null;
+    status = 'pending';
+    pendingUploadBooking = null;
+    clearQueuedDocuments();
+    validationErrors = {};
+    errorMsg = '';
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  async function retryPendingDocumentUpload() {
+    if (!pendingUploadBooking || documentItems.length === 0) return;
+    retryingUpload = true;
+    errorMsg = '';
+    try {
+      const payload = documentItems.map((item) => ({
+        file: item.file,
+        documentType: resolveDocumentType(item)
+      }));
+      await uploadOtherServiceDocuments(pendingUploadBooking.id, payload);
+      resetFormForNextEntry(pendingUploadBooking.documentNumber, payload.length);
+    } catch (err: any) {
+      errorMsg =
+        err.detail ||
+        err.message ||
+        `Failed to upload documents for booking ${pendingUploadBooking.documentNumber}. Please retry.`;
+    } finally {
+      retryingUpload = false;
+    }
+  }
+
   async function handleSubmit(e: SubmitEvent) {
     e.preventDefault();
+    if (pendingUploadBooking) {
+      await retryPendingDocumentUpload();
+      return;
+    }
     submitting = true;
     errorMsg = '';
     successMsg = '';
@@ -202,24 +273,27 @@
 
     try {
       const response = await createOtherService(request, getFreshIdempotencyKey());
-      if (headId) customerAccountStore.invalidate(headId);
-      successMsg = `Booking ${response.documentNumber} successfully created! Ready for next entry.`;
+      const createdId = response.id;
+      const docNo = (response as { documentNumber?: string }).documentNumber || (createdId != null ? `#${createdId}` : '');
 
-      // Reset other services fields while preserving customer head selection
-      applicants = [{ prefix: 'Mr.', name: '' }];
-      serviceName = '';
-      narration = '';
-      expectedSupplierCost = 0;
-      amount = '';
-      isInhouse = true;
-      supplierId = null;
-      paymentMethod = 'credit';
-      bankId = null;
-      status = 'pending';
-      validationErrors = {};
-      errorMsg = '';
-      if (typeof window !== 'undefined') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (documentItems.length > 0 && createdId != null) {
+        try {
+          const payload = documentItems.map((item) => ({
+            file: item.file,
+            documentType: resolveDocumentType(item)
+          }));
+          await uploadOtherServiceDocuments(createdId, payload);
+          resetFormForNextEntry(docNo, payload.length);
+        } catch (uploadErr: any) {
+          if (headId) customerAccountStore.invalidate(headId);
+          pendingUploadBooking = { id: createdId, documentNumber: docNo };
+          errorMsg = `Booking ${docNo} was created, but uploading supporting documents failed: ${uploadErr.detail || uploadErr.message || 'Upload failed'}. Retry below without creating a duplicate booking.`;
+          if (typeof window !== 'undefined') {
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }
+        }
+      } else {
+        resetFormForNextEntry(docNo, 0);
       }
     } catch (err: any) {
       if (err.status === 422 || err.status === 400) {
@@ -250,7 +324,34 @@
     <Alert.Root variant="destructive">
       <AlertCircle class="h-5 w-5" />
       <Alert.Title>Submission Error</Alert.Title>
-      <Alert.Description class="mt-2 text-sm">{errorMsg}</Alert.Description>
+      <Alert.Description class="mt-2 text-sm space-y-2">
+        <p>{errorMsg}</p>
+        {#if pendingUploadBooking}
+          <div class="flex flex-wrap gap-2 pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={retryingUpload || documentItems.length === 0}
+              onclick={retryPendingDocumentUpload}
+            >
+              {#if retryingUpload}
+                <Loader2 class="h-3.5 w-3.5 animate-spin mr-1.5" />
+              {/if}
+              Retry Document Upload
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={retryingUpload}
+              onclick={() => pendingUploadBooking && resetFormForNextEntry(pendingUploadBooking.documentNumber, 0)}
+            >
+              Skip Upload & Start Next Booking
+            </Button>
+          </div>
+        {/if}
+      </Alert.Description>
     </Alert.Root>
   {/if}
 
@@ -434,6 +535,17 @@
           {#if validationErrors.name || validationErrors.applicants}
             <p class="text-xs text-destructive pt-2">{validationErrors.name?.[0] || validationErrors.applicants?.[0]}</p>
           {/if}
+        </CardContent>
+      </Card>
+
+      <!-- Supporting Documents Card -->
+      <Card class="bg-card">
+        <CardHeader class="pb-3">
+          <CardTitle class="text-base">Supporting Documents ({documentItems.length})</CardTitle>
+          <CardDescription>Attach multiple files such as Dummy Ticket, NOC, Travel Insurance, or Passport Copy.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <MultiDocumentUpload bind:items={documentItems} disabled={submitting || retryingUpload} />
         </CardContent>
       </Card>
     </div>
