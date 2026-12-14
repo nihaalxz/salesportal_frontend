@@ -36,10 +36,13 @@
   let loading = $state(true);
   let error = $state<any>(null);
   let headsData = $state<any>(null);
-  let searchInput = $state('');
+  let searchInputEl = $state<HTMLInputElement | null>(null);
+  let searchInput = $state(parseHeadsUrlParams($page.url.searchParams).searchTerm || '');
+  let lastUrlSearchTerm = parseHeadsUrlParams($page.url.searchParams).searchTerm || '';
+  let pendingSearchDebounce = false;
 
   let abortController: AbortController | null = null;
-  let searchDebounceTimer: any;
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   onMount(() => {
     const handleHeadCreated = () => {
@@ -48,6 +51,8 @@
     window.addEventListener('head-created', handleHeadCreated);
     return () => {
       window.removeEventListener('head-created', handleHeadCreated);
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+      if (abortController) abortController.abort();
     };
   });
 
@@ -89,25 +94,38 @@
   let requestId = 0;
 
   async function fetchHeadsData(paramsString: string) {
+    if (abortController) {
+      abortController.abort();
+    }
+    const controller = new AbortController();
+    abortController = controller;
+
     const thisRequestId = ++requestId;
     loading = true;
     error = null;
 
     const urlParams = new URLSearchParams(paramsString);
     const queryParams = parseHeadsUrlParams(urlParams);
-    searchInput = queryParams.searchTerm || '';
+    const urlSearch = queryParams.searchTerm || '';
+    if (urlSearch !== lastUrlSearchTerm) {
+      lastUrlSearchTerm = urlSearch;
+      const isFocused = typeof document !== 'undefined' && document.activeElement === searchInputEl;
+      if (!pendingSearchDebounce && !isFocused) {
+        searchInput = urlSearch;
+      }
+    }
 
     try {
-      const result = await getHeads(queryParams);
-      if (thisRequestId === requestId) {
+      const result = await getHeads(queryParams, controller.signal);
+      if (thisRequestId === requestId && !controller.signal.aborted) {
         headsData = result;
       }
     } catch (err: any) {
-      if (thisRequestId === requestId) {
+      if (err?.name !== 'AbortError' && thisRequestId === requestId) {
         error = err;
       }
     } finally {
-      if (thisRequestId === requestId) {
+      if (thisRequestId === requestId && !controller.signal.aborted) {
         loading = false;
       }
     }
@@ -116,11 +134,15 @@
   function handleSearchInput(e: Event) {
     const value = (e.target as HTMLInputElement).value;
     searchInput = value;
-    
-    clearTimeout(searchDebounceTimer);
+    pendingSearchDebounce = true;
+
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
+      pendingSearchDebounce = false;
       const currentParams = parseHeadsUrlParams($page.url.searchParams);
-      currentParams.searchTerm = value.trim() || undefined;
+      const nextTerm = value.trim() || undefined;
+      lastUrlSearchTerm = nextTerm || '';
+      currentParams.searchTerm = nextTerm;
       currentParams.page = 1;
       const newQuery = serializeHeadsUrlParams(currentParams);
       goto(`?${newQuery.toString()}`, { replaceState: true, keepFocus: true });
@@ -228,7 +250,8 @@
       <div class="relative w-full sm:w-64 md:w-80">
         <Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
         <Input
-          value={searchInput}
+          bind:ref={searchInputEl}
+          bind:value={searchInput}
           oninput={handleSearchInput}
           placeholder="Search name, email, phone..."
           class="pl-9 h-10"

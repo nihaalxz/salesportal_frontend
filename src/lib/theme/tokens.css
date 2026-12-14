@@ -1,7 +1,9 @@
 /* Base configuration and default themes */
 @import "tailwindcss";
 
-@theme {
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
   --color-border: hsl(var(--border));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
@@ -38,6 +40,8 @@
   --color-info: hsl(var(--info));
   --color-info-foreground: hsl(var(--info-foreground));
 
+  --font-sans: "Poppins", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+
   --radius-lg: var(--radius);
   --radius-md: calc(var(--radius) - 2px);
   --radius-sm: calc(var(--radius) - 4px);
@@ -70,9 +74,9 @@
     --destructive-foreground: 0 0% 98%;
     --border: 240 5.9% 90%;
     --input: 240 5.9% 90%;
-    --ring: 240 5.9% 10%;
-    --primary: 240 5.9% 10%;
-    --primary-foreground: 0 0% 98%;
+    --ring: 258 43% 41%;
+    --primary: 258 43% 41%; /* #573C96 */
+    --primary-foreground: 0 0% 100%;
     
     /* Semantic notifications and alerts */
     --success: 142.1 76.2% 36.3%;
@@ -83,11 +87,14 @@
     --info-foreground: 0 0% 100%;
   }
 
-  /* Sales Portal - GREEN */
+  /* Sales Portal - PURPLE (#573C96 matching Accounts Portal) */
   .theme-sales {
-    --primary: 142.1 76.2% 36.3%; /* Emerald 600 */
+    --primary: 258 43% 41%; /* #573C96 */
     --primary-foreground: 0 0% 100%;
-    --ring: 142.1 76.2% 36.3%;
+    --ring: 258 43% 41%;
+    --color-primary: #573C96;
+    --color-primary-foreground: #ffffff;
+    --color-ring: #573C96;
   }
 
   /* Accounts Portal - YELLOW */
@@ -111,32 +118,39 @@
     --ring: 262.1 83.3% 57.8%;
   }
 
-  /* Dark mode classes for the themes */
+  /* Dark mode classes — Navy Blue palette */
   .dark {
-    --background: 240 10% 3.9%;
-    --foreground: 0 0% 98%;
-    --card: 240 10% 3.9%;
-    --card-foreground: 0 0% 98%;
-    --popover: 240 10% 3.9%;
-    --popover-foreground: 0 0% 98%;
-    --muted: 240 3.7% 15.9%;
-    --muted-foreground: 240 5% 64.9%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --accent: 240 3.7% 15.9%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
+    --background: 222 47% 11%; /* #0f172a Deep Navy */
+    --foreground: 210 40% 98%;
+    --card: 222 40% 14%; /* #152035 Elevated Navy Card */
+    --card-foreground: 210 40% 98%;
+    --popover: 222 40% 14%;
+    --popover-foreground: 210 40% 98%;
+    --muted: 217 33% 19%;
+    --muted-foreground: 215 20% 70%;
+    --secondary: 217 33% 19%;
+    --secondary-foreground: 210 40% 98%;
+    --accent: 217 33% 21%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 68% 46%;
     --destructive-foreground: 0 0% 98%;
-    --border: 240 3.7% 15.9%;
-    --input: 240 3.7% 15.9%;
-    --primary: 0 0% 98%;
-    --primary-foreground: 240 10% 3.9%;
-    --ring: 240 4.9% 83.9%;
+    --border: 217 33% 23%;
+    --input: 217 33% 23%;
+    --primary: 258 55% 58%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 258 55% 58%;
+    --color-primary: hsl(var(--primary));
+    --color-primary-foreground: hsl(var(--primary-foreground));
+    --color-ring: hsl(var(--ring));
   }
   
   .theme-sales.dark {
-    --primary: 142.1 70.6% 45.3%;
-    --ring: 142.1 70.6% 45.3%;
+    --primary: 258 55% 58%;
+    --primary-foreground: 0 0% 100%;
+    --ring: 258 55% 58%;
+    --color-primary: hsl(var(--primary));
+    --color-primary-foreground: hsl(var(--primary-foreground));
+    --color-ring: hsl(var(--ring));
   }
 
   .theme-accounts.dark {
@@ -159,6 +173,7 @@
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
+    font-family: var(--font-sans);
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 

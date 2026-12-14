@@ -19,6 +19,7 @@
     transport: 'Transportation',
     'other-services': 'Other Services',
     disputes: 'Disputes & Chargebacks',
+    'leave-requests': 'Leave Requests',
     profile: 'Profile Settings'
   };
 

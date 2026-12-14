@@ -36,6 +36,9 @@ export interface AllBookingsQueryParams {
   startDate?: string;
   endDate?: string;
   dealStatus?: string;
+  headId?: number;
+  agentId?: number;
+  clientType?: string;
 }
 
 export async function getAllBookings(

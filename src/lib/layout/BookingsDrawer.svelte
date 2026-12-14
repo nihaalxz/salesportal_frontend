@@ -48,11 +48,11 @@
           class={cn(
             "flex flex-col items-center justify-center p-4 rounded-2xl border text-center transition-all duration-200 gap-2 touch-manipulation active:scale-95",
             isRouteActive($page.url.pathname, item.route)
-              ? "bg-primary/10 border-primary/20 text-primary font-semibold"
-              : "bg-muted/30 border-border/50 text-muted-foreground hover:text-foreground hover:bg-muted"
+              ? "bg-[#573c97]/10 border-[#573c97]/25 text-[#573c97] dark:bg-[#8b6ce8]/15 dark:border-[#8b6ce8]/30 dark:text-[#b8a5ff] font-semibold"
+              : "bg-muted/30 border-border/50 text-muted-foreground hover:text-[#573c97] hover:bg-[#573c97]/10 hover:border-[#573c97]/20 dark:hover:text-[#b8a5ff] dark:hover:bg-[#8b6ce8]/15"
           )}
         >
-          <div class={cn("p-3 rounded-full bg-background border shadow-sm shrink-0", isRouteActive($page.url.pathname, item.route) ? "border-primary/20 text-primary" : "border-border text-foreground")}>
+          <div class={cn("p-3 rounded-full bg-background border shadow-sm shrink-0", isRouteActive($page.url.pathname, item.route) ? "border-[#573c97]/25" : "border-border")}>
             <item.icon class={cn("h-6 w-6 shrink-0", item.colorClass)} />
           </div>
           <span class="text-xs font-medium tracking-tight truncate max-w-full">{item.label}</span>

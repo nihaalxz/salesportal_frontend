@@ -14,7 +14,8 @@ import {
   UserCog,
   Scale,
   Mail,
-  Layers
+  Layers,
+  CalendarOff
 } from 'lucide-svelte';
 import type { Component } from 'svelte';
 
@@ -145,6 +146,13 @@ export const navigationConfig: NavItem[] = [
     icon: Scale,
     permission: 'read:receipts', // Same permission level as receipts/financials
     colorClass: 'text-rose-500 dark:text-rose-400'
+  },
+  {
+    label: 'Leave Request',
+    route: '/leave-requests',
+    icon: CalendarOff,
+    permission: 'read:dashboard',
+    colorClass: 'text-purple-500 dark:text-purple-400'
   },
   {
     label: 'Profile Settings',

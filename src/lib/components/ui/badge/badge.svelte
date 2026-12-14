@@ -7,12 +7,12 @@
 			variant: {
 				default: "bg-primary text-primary-foreground [a]:hover:bg-primary/80",
 				secondary: "bg-secondary text-secondary-foreground [a]:hover:bg-secondary/80",
-				destructive: "bg-destructive/10 [a]:hover:bg-destructive/20 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 text-destructive dark:bg-destructive/20",
+				destructive: "bg-red-100 text-red-900 border-red-300 dark:bg-red-500/20 dark:text-red-200 dark:border-red-500/40 [a]:hover:bg-red-200/70 focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40",
 				outline: "border-border text-foreground [a]:hover:bg-muted [a]:hover:text-muted-foreground",
 				ghost: "hover:bg-muted hover:text-muted-foreground dark:hover:bg-muted/50",
 				link: "text-primary underline-offset-4 hover:underline",
-				success: "bg-success/15 text-success border-success/30 [a]:hover:bg-success/25",
-				warning: "bg-warning/15 text-warning border-warning/30 [a]:hover:bg-warning/25"
+				success: "bg-emerald-100 text-emerald-900 border-emerald-300 dark:bg-emerald-500/20 dark:text-emerald-200 dark:border-emerald-500/40 [a]:hover:bg-emerald-200/70",
+				warning: "bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-500/20 dark:text-amber-200 dark:border-amber-500/40 [a]:hover:bg-amber-200/70"
 			},
 		},
 		defaultVariants: {

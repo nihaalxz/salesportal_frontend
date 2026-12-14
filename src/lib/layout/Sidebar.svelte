@@ -87,25 +87,42 @@
   </button>
 
   <!-- Brand / Logo Area -->
-  <div class={cn("flex items-center h-16 border-b border-border transition-all duration-300", collapsed ? "justify-center px-2" : "gap-2 px-6")}>
-    <img 
-      src="https://admin.texastravelsbh.com/assets/images/texas-logo.png" 
-      alt="Texas travels" 
-      class="h-8 w-auto object-contain shrink-0"
-    />
-    {#if !collapsed}
-      <div class="flex flex-col overflow-hidden">
-        <span class="font-bold text-base tracking-tight text-foreground truncate">Texas travels</span>
-        <span class="text-[10px] uppercase tracking-wider font-semibold text-primary truncate">Sales Portal</span>
-      </div>
+  <div class={cn("flex items-center h-16 border-b border-border overflow-hidden transition-all duration-300", collapsed ? "justify-center px-2" : "gap-2.5 px-4")}>
+    {#if collapsed}
+      <a
+        href="/dashboard"
+        class="w-8 h-8 bg-white flex items-center justify-center rounded-lg shadow-sm border border-border overflow-hidden p-0.5 hover:border-[#573c97] transition-colors shrink-0"
+        title="Texas Travels Sales Portal"
+      >
+        <img 
+          src="https://admin.texastravelsbh.com/assets/images/texas-logo.png" 
+          alt="Texas Travels" 
+          class="w-full h-full object-contain"
+        />
+      </a>
+    {:else}
+      <a href="/dashboard" class="flex items-center gap-2.5 outline-none group shrink-0">
+        <div class="h-9 bg-white flex items-center justify-center rounded-lg shadow-sm border border-border overflow-hidden p-1 px-1.5 shrink-0">
+          <img 
+            src="https://admin.texastravelsbh.com/assets/images/texas-logo.png" 
+            alt="Texas Travels" 
+            class="h-7 w-auto object-contain"
+          />
+        </div>
+        <div class="flex flex-col overflow-hidden">
+          <span class="font-bold text-xs tracking-tight text-foreground whitespace-nowrap group-hover:text-[#573c97] dark:group-hover:text-[#b8a5ff] transition-colors">Texas Travels</span>
+          <span class="text-[9px] uppercase tracking-wider font-semibold text-[#573c97] dark:text-[#b8a5ff] leading-none mt-0.5">Sales Portal</span>
+        </div>
+      </a>
     {/if}
   </div>
 
   <!-- Navigation Scroll Container -->
-  <nav class={cn("flex-1 overflow-y-auto py-6 space-y-6", collapsed ? "px-2.5" : "px-4")}>
+  <nav class="flex-1 overflow-y-auto px-2 py-4 space-y-1">
     <div class="space-y-1">
       {#each activeNavItems as item}
         {#if item.children}
+          {@const parentActive = item.children.some(child => isRouteActive($page.url.pathname, child.route))}
           <!-- Collapsible Menu for Bookings -->
           <div class="space-y-1">
             <button
@@ -113,8 +130,15 @@
               onclick={toggleBookings}
               title={item.label}
               class={cn(
-                "w-full flex items-center py-2.5 rounded-md text-sm font-medium transition-colors hover:bg-muted text-muted-foreground cursor-pointer",
-                collapsed ? "justify-center px-2" : "justify-between px-3"
+                "w-full flex items-center rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer group",
+                collapsed ? "justify-center h-10 px-2" : "justify-between px-3 py-2 border-l-2",
+                parentActive
+                  ? collapsed
+                    ? "bg-[#573c97]/10 text-[#573c97] dark:bg-[#8b6ce8]/15 dark:text-[#b8a5ff]"
+                    : "bg-[#573c97]/5 text-[#573c97] border-[#573c97]/50 dark:bg-[#8b6ce8]/10 dark:text-[#b8a5ff] dark:border-[#8b6ce8]/50"
+                  : collapsed
+                    ? "text-muted-foreground hover:bg-[#573c97]/10 hover:text-[#573c97] dark:hover:bg-[#8b6ce8]/15 dark:hover:text-[#b8a5ff]"
+                    : "text-muted-foreground border-transparent hover:bg-[#573c97]/10 hover:text-[#573c97] dark:hover:bg-[#8b6ce8]/15 dark:hover:text-[#b8a5ff]"
               )}
             >
               <div class={cn("flex items-center", collapsed ? "justify-center" : "gap-3")}>
@@ -125,35 +149,37 @@
               </div>
               {#if !collapsed}
                 {#if bookingsOpen}
-                  <ChevronDown class="h-4 w-4" />
+                  <ChevronDown class="h-3.5 w-3.5" />
                 {:else}
-                  <ChevronRight class="h-4 w-4" />
+                  <ChevronRight class="h-3.5 w-3.5" />
                 {/if}
               {/if}
             </button>
             
             {#if bookingsOpen}
-              <div class={cn("space-y-1", collapsed ? "pt-1 border-t border-border/50" : "pl-7")}>
+              <div class={cn("space-y-0.5 mt-0.5", collapsed ? "pt-1 border-t border-border/50" : "pl-7")}>
                 {#each item.children as child}
                   <a
                     href={child.route}
                     title={collapsed ? `${child.label}${child.shortcut ? ` (${child.shortcut})` : ''}` : undefined}
                     class={cn(
-                      "flex items-center rounded-md text-xs font-medium transition-colors group",
-                      collapsed ? "justify-center px-2 py-2" : "justify-between px-3 py-2",
+                      "flex items-center rounded-lg text-xs font-medium transition-all duration-200 group",
+                      collapsed ? "justify-center h-9 px-2" : "justify-between px-3 py-1.5 border-l",
                       isRouteActive($page.url.pathname, child.route)
-                        ? "bg-primary/10 text-primary"
-                        : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                        ? collapsed
+                          ? "bg-[#573c97]/10 text-[#573c97] dark:bg-[#8b6ce8]/15 dark:text-[#b8a5ff]"
+                          : "bg-[#573c97]/10 text-[#573c97] border-[#573c97] pl-4 font-semibold dark:bg-[#8b6ce8]/15 dark:text-[#b8a5ff] dark:border-[#8b6ce8]"
+                        : "text-muted-foreground border-transparent hover:bg-[#573c97]/10 hover:text-[#573c97] dark:hover:bg-[#8b6ce8]/15 dark:hover:text-[#b8a5ff]"
                     )}
                   >
-                    <div class={cn("flex items-center min-w-0", collapsed ? "justify-center" : "gap-3")}>
+                    <div class={cn("flex items-center min-w-0", collapsed ? "justify-center" : "gap-2.5")}>
                       <child.icon class={cn(collapsed ? "h-4 w-4 shrink-0" : "h-3.5 w-3.5 shrink-0", child.colorClass)} />
                       {#if !collapsed}
                         <span class="truncate">{child.label}</span>
                       {/if}
                     </div>
                     {#if !collapsed && child.shortcut}
-                      <kbd class="ml-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/70 group-hover:border-border transition-colors shrink-0">
+                      <kbd class="ml-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/70 group-hover:border-[#573c97]/30 group-hover:text-[#573c97] dark:group-hover:border-[#8b6ce8]/40 dark:group-hover:text-[#b8a5ff] transition-colors shrink-0">
                         {child.shortcut}
                       </kbd>
                     {/if}
@@ -168,11 +194,13 @@
             href={item.route}
             title={collapsed ? `${item.label}${item.shortcut ? ` (${item.shortcut})` : ''}` : undefined}
             class={cn(
-              "flex items-center py-2.5 rounded-md text-sm font-medium transition-colors group",
-              collapsed ? "justify-center px-2" : "justify-between px-3",
+              "flex items-center rounded-xl text-xs font-semibold transition-all duration-200 group",
+              collapsed ? "justify-center h-10 px-2" : "justify-between px-3 py-2.5 border-l-2",
               isRouteActive($page.url.pathname, item.route, item.exactMatch)
-                ? "bg-primary/10 text-primary font-semibold"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                ? collapsed
+                  ? "bg-[#573c97]/10 text-[#573c97] font-bold dark:bg-[#8b6ce8]/15 dark:text-[#b8a5ff]"
+                  : "bg-[#573c97]/10 text-[#573c97] border-[#573c97] font-bold dark:bg-[#8b6ce8]/15 dark:text-[#b8a5ff] dark:border-[#8b6ce8]"
+                : "text-muted-foreground border-transparent hover:bg-[#573c97]/10 hover:text-[#573c97] dark:hover:bg-[#8b6ce8]/15 dark:hover:text-[#b8a5ff]"
             )}
           >
             <div class={cn("flex items-center min-w-0", collapsed ? "justify-center" : "gap-3")}>
@@ -182,7 +210,7 @@
               {/if}
             </div>
             {#if !collapsed && item.shortcut}
-              <kbd class="ml-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/70 group-hover:border-border transition-colors shrink-0">
+              <kbd class="ml-1 text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded bg-muted text-muted-foreground border border-border/70 group-hover:border-[#573c97]/30 group-hover:text-[#573c97] dark:group-hover:border-[#8b6ce8]/40 dark:group-hover:text-[#b8a5ff] transition-colors shrink-0">
                 {item.shortcut}
               </kbd>
             {/if}
@@ -193,24 +221,24 @@
   </nav>
 
   <!-- User / Session Footer -->
-  <div class={cn("border-t border-border bg-muted/30", collapsed ? "p-2.5" : "p-4")}>
+  <div class={cn("border-t border-border bg-muted/20", collapsed ? "p-2.5" : "p-3")}>
     <div class={cn("flex items-center gap-2", collapsed ? "flex-col justify-center" : "justify-between")}>
       <div class={cn("flex items-center gap-2 overflow-hidden", collapsed && "justify-center")} title={collapsed ? `${$authState.user?.name ?? ''} (${$authState.user?.role ?? ''})` : undefined}>
         {#if $authState.user?.avatar}
           <img 
             src={getAvatarUrl($authState.user.avatar)} 
             alt="Avatar" 
-            class="h-9 w-9 rounded-full object-cover shrink-0 border border-primary/10" 
+            class="h-8 w-8 rounded-full object-cover shrink-0 border border-[#573c97]/20" 
           />
         {:else}
-          <div class="h-9 w-9 rounded-full bg-primary/20 text-primary flex items-center justify-center font-bold text-sm shrink-0">
+          <div class="h-8 w-8 rounded-full bg-[#573c97]/15 text-[#573c97] dark:bg-[#8b6ce8]/20 dark:text-[#b8a5ff] flex items-center justify-center font-bold text-xs shrink-0 border border-[#573c97]/15">
             {userInitials()}
           </div>
         {/if}
         {#if !collapsed}
           <div class="flex flex-col overflow-hidden">
             <span class="text-xs font-semibold text-foreground truncate">{$authState.user?.name ?? 'Loading...'}</span>
-            <span class="text-[10px] text-muted-foreground truncate">{$authState.user?.role ?? ''}</span>
+            <span class="text-[9px] text-muted-foreground truncate">{$authState.user?.role ?? ''}</span>
           </div>
         {/if}
       </div>

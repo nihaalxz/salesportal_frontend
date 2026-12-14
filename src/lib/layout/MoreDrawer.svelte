@@ -78,11 +78,11 @@
           class={cn(
             "flex items-center gap-4 px-4 py-3.5 rounded-2xl text-sm font-medium transition-all duration-200 touch-manipulation active:scale-[0.99]",
             isRouteActive($page.url.pathname, item.route)
-              ? "bg-primary/10 text-primary font-semibold border border-primary/10"
-              : "text-muted-foreground hover:text-foreground hover:bg-muted/40 border border-transparent"
+              ? "bg-[#573c97]/10 text-[#573c97] font-semibold border border-[#573c97]/20 dark:bg-[#8b6ce8]/15 dark:text-[#b8a5ff] dark:border-[#8b6ce8]/30"
+              : "text-muted-foreground hover:text-[#573c97] hover:bg-[#573c97]/10 dark:hover:text-[#b8a5ff] dark:hover:bg-[#8b6ce8]/15 border border-transparent"
           )}
         >
-          <div class={cn("p-2 rounded-xl bg-background border shadow-xs shrink-0", isRouteActive($page.url.pathname, item.route) ? "text-primary border-primary/10" : "text-muted-foreground border-border")}>
+          <div class={cn("p-2 rounded-xl bg-background border shadow-xs shrink-0", isRouteActive($page.url.pathname, item.route) ? "border-[#573c97]/20" : "border-border")}>
             <item.icon class={cn("h-5 w-5 shrink-0", item.colorClass)} />
           </div>
           <span class="flex-1">{item.label}</span>

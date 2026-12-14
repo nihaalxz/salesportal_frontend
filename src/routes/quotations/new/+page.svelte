@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import { lookupHeads as lookupHeadsApi } from '$lib/features/heads/api/heads-api';
+  import { addLeadActivity, updateLeadStage } from '$lib/features/leads/api/leads-api';
   import { 
     createQuotation,
     SUPPORTED_SERVICES, 
@@ -34,6 +36,7 @@
   // Client Selection State
   let clientType = $state<'customer' | 'agent'>('customer');
   let headId = $state<number | null>(null);
+  let sourceLeadId = $state<number | null>(null);
   let customerName = $state('');
   let customerContact = $state('');
   let customerEmail = $state('');
@@ -96,6 +99,15 @@
   let validationErrors = $state<Record<string, string[]>>({});
 
   onMount(async () => {
+    const qp = page.url.searchParams;
+    const rawLeadId = qp.get('leadId');
+    if (rawLeadId && Number(rawLeadId) > 0) sourceLeadId = Number(rawLeadId);
+    const rawHeadId = qp.get('headId');
+    if (rawHeadId && Number(rawHeadId) > 0) headId = Number(rawHeadId);
+    if (qp.get('name')) customerName = qp.get('name') || '';
+    if (qp.get('contact')) customerContact = qp.get('contact') || '';
+    if (qp.get('email')) customerEmail = qp.get('email') || '';
+
     loadingHeads = true;
     try {
       headsList = await lookupHeadsApi('', 1000, 'customer');
@@ -198,6 +210,19 @@
       };
 
       const result = await createQuotation(payload);
+      if (sourceLeadId) {
+        await Promise.allSettled([
+          addLeadActivity(sourceLeadId, {
+            activityType: 'Quotation',
+            outcome: result.documentNumber,
+            note: `Created quotation ${result.documentNumber}.`
+          }),
+          updateLeadStage(sourceLeadId, {
+            status: 'Quotation Sent',
+            note: `Quotation ${result.documentNumber} created.`
+          })
+        ]);
+      }
       successMsg = `Quotation ${result.documentNumber} created and saved successfully!`;
       setTimeout(() => {
         goto(`/quotations/${result.id}`);

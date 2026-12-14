@@ -1,9 +1,12 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import HeadSelect from '$lib/components/HeadSelect.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
+  import { lookupHeads } from '$lib/features/heads/api/heads-api';
   import { formatDateOnly } from '$lib/formatters/date';
   import {
     getAllBookings,
@@ -33,28 +36,71 @@
   } from 'lucide-svelte';
 
   const SERVICE_TABS = [
-    { key: '', label: 'All Services', icon: Layers, badgeClass: 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/20' },
-    { key: 'flights', label: 'Flight Tickets', icon: Plane, badgeClass: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20' },
-    { key: 'hotels', label: 'Hotel Bookings', icon: Hotel, badgeClass: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20' },
-    { key: 'visas', label: 'Visa Services', icon: FileText, badgeClass: 'bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20' },
-    { key: 'vfs', label: 'VFS Service', icon: CalendarRange, badgeClass: 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/20' },
-    { key: 'holidays', label: 'Holiday Packages', icon: Compass, badgeClass: 'bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20' },
-    { key: 'transport', label: 'Transportation', icon: Car, badgeClass: 'bg-green-500/10 text-green-600 dark:text-green-400 border-green-500/20' },
-    { key: 'other-services', label: 'Other Services', icon: ConciergeBell, badgeClass: 'bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400 border-fuchsia-500/20' }
+    { key: '', label: 'All Services', icon: Layers, badgeClass: 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600' },
+    { key: 'flights', label: 'Flight Tickets', icon: Plane, badgeClass: 'bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-200 border-sky-300 dark:border-sky-500/40' },
+    { key: 'hotels', label: 'Hotel Bookings', icon: Hotel, badgeClass: 'bg-rose-100 text-rose-900 dark:bg-rose-500/20 dark:text-rose-200 border-rose-300 dark:border-rose-500/40' },
+    { key: 'visas', label: 'Visa Services', icon: FileText, badgeClass: 'bg-cyan-100 text-cyan-900 dark:bg-cyan-500/20 dark:text-cyan-200 border-cyan-300 dark:border-cyan-500/40' },
+    { key: 'vfs', label: 'VFS Service', icon: CalendarRange, badgeClass: 'bg-indigo-100 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-200 border-indigo-300 dark:border-indigo-500/40' },
+    { key: 'holidays', label: 'Holiday Packages', icon: Compass, badgeClass: 'bg-teal-100 text-teal-900 dark:bg-teal-500/20 dark:text-teal-200 border-teal-300 dark:border-teal-500/40' },
+    { key: 'transport', label: 'Transportation', icon: Car, badgeClass: 'bg-emerald-100 text-emerald-900 dark:bg-emerald-500/20 dark:text-emerald-200 border-emerald-300 dark:border-emerald-500/40' },
+    { key: 'other-services', label: 'Other Services', icon: ConciergeBell, badgeClass: 'bg-fuchsia-100 text-fuchsia-900 dark:bg-fuchsia-500/20 dark:text-fuchsia-200 border-fuchsia-300 dark:border-fuchsia-500/40' }
   ] as const;
 
   let currentPage = $derived(Math.max(1, Number(page.url.searchParams.get('page') || '1')));
   let pageSize = $derived(Number(page.url.searchParams.get('pageSize') || '20'));
   let serviceType = $derived(page.url.searchParams.get('serviceType') || '');
   let processingStatus = $derived(page.url.searchParams.get('processingStatus') || '');
-  let dealStatus = $derived(page.url.searchParams.get('dealStatus') || '');
+  let dealStatus = $derived(page.url.searchParams.get('dealStatus') || 'open');
   let startDate = $derived(page.url.searchParams.get('startDate') || '');
   let endDate = $derived(page.url.searchParams.get('endDate') || '');
   let searchTerm = $derived(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
+  let headIdParam = $derived(Number(page.url.searchParams.get('headId') || '0'));
+  let agentIdParam = $derived(Number(page.url.searchParams.get('agentId') || '0'));
+  let selectedHeadOptionId = $derived(
+    headIdParam > 0 ? headIdParam : agentIdParam > 0 ? -agentIdParam : 0
+  );
 
   let searchInput = $state(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   let createMenuOpen = $state(false);
+  let headOptions = $state<any[]>([]);
+  let loadingHeads = $state(false);
+
+  onMount(async () => {
+    loadingHeads = true;
+    try {
+      const [customers, agents] = await Promise.all([
+        lookupHeads('', 1000, 'customer').catch(() => []),
+        lookupHeads('', 1000, 'agent').catch(() => [])
+      ]);
+      const customerItems = (customers || []).map((c: any) => ({
+        ...c,
+        firstName: c.firstName || '',
+        lastName: c.lastName || '',
+        type: 'customer'
+      }));
+      const agentItems = (agents || []).map((a: any) => ({
+        ...a,
+        id: a.id > 0 ? -a.id : a.id,
+        firstName: a.firstName || a.companyName || 'Agent',
+        lastName: [a.lastName, 'Agent'].filter(Boolean).join(' · '),
+        type: 'agent'
+      }));
+      headOptions = [...customerItems, ...agentItems];
+    } finally {
+      loadingHeads = false;
+    }
+  });
+
+  function handleHeadFilterChange(optionId: number) {
+    if (optionId > 0) {
+      updateFilters({ headId: optionId, agentId: null });
+    } else if (optionId < 0) {
+      updateFilters({ agentId: Math.abs(optionId), headId: null });
+    } else {
+      updateFilters({ headId: null, agentId: null });
+    }
+  }
 
   $effect(() => {
     searchInput = searchTerm;
@@ -103,10 +149,12 @@
           pageSize,
           serviceType: serviceType || undefined,
           processingStatus: processingStatus || undefined,
-          dealStatus: dealStatus || undefined,
+          dealStatus: dealStatus === 'all' ? undefined : dealStatus,
           startDate: startDate || undefined,
           endDate: endDate || undefined,
-          searchTerm: searchTerm || undefined
+          searchTerm: searchTerm || undefined,
+          headId: headIdParam > 0 ? headIdParam : undefined,
+          agentId: agentIdParam > 0 ? agentIdParam : undefined
         },
         controller.signal
       );
@@ -162,7 +210,7 @@
   }
 
   const hasActiveFilters = $derived(
-    Boolean(serviceType || processingStatus || dealStatus || startDate || endDate || searchTerm)
+    Boolean(serviceType || processingStatus || dealStatus !== 'open' || startDate || endDate || searchTerm || headIdParam > 0 || agentIdParam > 0)
   );
 </script>
 
@@ -208,13 +256,13 @@
 </PageHeader>
 
 <!-- Service Filter Chips -->
-<div class="flex items-center gap-2 flex-wrap mb-4">
+<div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto pb-1 mb-4">
   {#each SERVICE_TABS as tab}
     {@const active = serviceType === tab.key}
     <button
       type="button"
       onclick={() => updateFilters({ serviceType: tab.key || null })}
-      class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer {active
+      class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer whitespace-nowrap shrink-0 {active
         ? 'bg-primary text-primary-foreground border-primary shadow-xs'
         : 'bg-card text-muted-foreground border-border hover:text-foreground hover:bg-muted/60'}"
     >
@@ -225,7 +273,7 @@
 </div>
 
 <!-- Filter Controls Panel -->
-<Card class="mb-6 bg-card">
+<Card class="mb-6 bg-card !overflow-visible relative z-20">
   <CardContent>
     <div class="flex flex-col gap-4">
       <!-- Row 1: Search & Date Range -->
@@ -280,8 +328,21 @@
         </div>
       </div>
 
-      <!-- Row 2: Status Dropdowns & Reset -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+      <!-- Row 2: Head, Status Dropdowns & Reset -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+        <!-- Customer / Agent Head Filter -->
+        <div class="flex flex-col gap-1.5 relative z-30">
+          <label for="allHeadFilterSelect" class="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Customer / Agent Head</label>
+          <HeadSelect
+            id="allHeadFilterSelect"
+            placeholder="-- All Heads --"
+            heads={headOptions}
+            value={selectedHeadOptionId}
+            loading={loadingHeads}
+            onchange={(optId) => handleHeadFilterChange(optId)}
+          />
+        </div>
+
         <!-- Processing Status Filter -->
         <div class="flex flex-col gap-1.5">
           <label for="allProcessingStatusSelect" class="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Booking Status</label>
@@ -312,7 +373,7 @@
               value={dealStatus}
               onchange={(e) => updateFilters({ dealStatus: e.currentTarget.value })}
             >
-              <option value="">All Deals</option>
+              <option value="all">All Deals</option>
               <option value="open">Open Deals</option>
               <option value="closed">Closed Deals</option>
             </select>
@@ -393,8 +454,8 @@
                 </td>
 
                 <td class="px-5 py-3.5">
-                  <span class="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold border whitespace-nowrap {meta.badgeClass}">
-                    <meta.icon class="h-3 w-3 shrink-0" />
+                  <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold border whitespace-nowrap {meta.badgeClass}">
+                    <meta.icon class="h-3.5 w-3.5 shrink-0" />
                     <span>{booking.serviceLabel}</span>
                   </span>
                 </td>
@@ -430,7 +491,7 @@
                 </td>
 
                 <td class="px-5 py-3.5 whitespace-nowrap">
-                  <span class="text-xs font-medium {booking.isDealClosed ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">
+                  <span class="text-xs font-semibold {booking.isDealClosed ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}">
                     {booking.isDealClosed ? 'Closed' : 'Open'}
                   </span>
                 </td>

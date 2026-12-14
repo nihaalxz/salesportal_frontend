@@ -27,7 +27,9 @@ describe('All Bookings API Module', () => {
       serviceType: 'hotels',
       paymentStatus: 'paid',
       dealStatus: 'open',
-      searchTerm: 'Hilton'
+      searchTerm: 'Hilton',
+      headId: 12,
+      agentId: 4
     });
 
     expect(globalFetchMock).toHaveBeenCalledOnce();
@@ -39,5 +41,7 @@ describe('All Bookings API Module', () => {
     expect(calledUrl).toContain('paymentStatus=paid');
     expect(calledUrl).toContain('dealStatus=open');
     expect(calledUrl).toContain('searchTerm=Hilton');
+    expect(calledUrl).toContain('headId=12');
+    expect(calledUrl).toContain('agentId=4');
   });
 });

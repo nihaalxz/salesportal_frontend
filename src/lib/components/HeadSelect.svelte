@@ -114,23 +114,23 @@
     {id}
     type="button"
     onclick={toggleDropdown}
-    class="w-full text-xs bg-background border border-border rounded-lg px-3 py-2.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary font-semibold flex items-center justify-between cursor-pointer hover:border-primary/50 transition-all select-none shadow-sm"
+    class="w-full text-sm sm:text-xs bg-background border border-slate-300 dark:border-slate-600 rounded-lg px-3.5 py-3 sm:px-3 sm:py-2 sm:h-9 text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-semibold flex items-center justify-between cursor-pointer hover:border-primary/60 transition-all select-none shadow-sm"
     aria-expanded={isOpen}
     aria-haspopup="listbox"
   >
     <span class="flex items-center gap-2 truncate">
       {#if loading}
-        <Loader2 class="h-3.5 w-3.5 animate-spin text-primary shrink-0" />
+        <Loader2 class="h-4 w-4 sm:h-3.5 sm:w-3.5 animate-spin text-primary shrink-0" />
         <span class="text-muted-foreground font-normal">Loading list...</span>
       {:else if selectedHead}
         {#if clientType === 'agent'}
-          <Building2 class="h-3.5 w-3.5 shrink-0 text-primary" />
+          <Building2 class="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-primary" />
         {:else}
-          <User class="h-3.5 w-3.5 shrink-0 text-primary" />
+          <User class="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-primary" />
         {/if}
         <span class="font-bold">{selectedHead.firstName} {selectedHead.lastName}</span>
         {#if selectedHead.mobileNo}
-          <span class="text-muted-foreground font-normal text-[11px]">({selectedHead.mobileNo})</span>
+          <span class="text-muted-foreground font-normal text-xs sm:text-[11px]">({selectedHead.mobileNo})</span>
         {/if}
       {:else}
         <span class="text-muted-foreground font-normal">{effectivePlaceholder}</span>
@@ -142,45 +142,45 @@
   <!-- Dropdown Panel with Search Bar -->
   {#if isOpen}
     <div
-      class="absolute top-full left-0 right-0 z-50 mt-1.5 rounded-xl border border-border bg-card shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+      class="absolute top-full left-0 right-0 z-50 mt-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-card shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
     >
       <!-- Search Input Header -->
-      <div class="p-2 border-b border-border bg-muted/30 relative flex items-center">
-        <Search class="absolute left-4 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
+      <div class="p-2.5 sm:p-2 border-b border-slate-300 dark:border-slate-600 bg-muted/40 relative flex items-center">
+        <Search class="absolute left-5 sm:left-4 h-4 w-4 sm:h-3.5 sm:w-3.5 text-muted-foreground pointer-events-none" />
         <input
           bind:this={searchInputRef}
           type="text"
           bind:value={searchQuery}
           placeholder={clientType === 'agent' ? "Search agent name, mobile, or company..." : "Search customer name or mobile..."}
-          class="w-full text-xs bg-background border border-input rounded-md pl-8 pr-8 py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary font-medium"
+          class="w-full text-sm sm:text-xs bg-background border border-slate-300 dark:border-slate-600 rounded-md pl-9 sm:pl-8 pr-9 sm:pr-8 py-2.5 sm:py-2 text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 font-medium"
         />
         {#if searchQuery}
           <button
             type="button"
             onclick={() => searchQuery = ''}
-            class="absolute right-4 text-muted-foreground hover:text-foreground p-0.5 rounded-full hover:bg-muted"
+            class="absolute right-4 text-muted-foreground hover:text-foreground p-1 sm:p-0.5 rounded-full hover:bg-muted cursor-pointer"
           >
-            <X class="h-3.5 w-3.5" />
+            <X class="h-4 w-4 sm:h-3.5 sm:w-3.5" />
           </button>
         {/if}
       </div>
 
       <!-- Heads List -->
-      <div class="max-h-60 overflow-y-auto divide-y divide-border/20 py-1" role="listbox">
+      <div class="max-h-72 sm:max-h-60 overflow-y-auto divide-y divide-slate-300 dark:divide-slate-600" role="listbox">
         <!-- Clear / Default Option -->
         <button
           type="button"
           onclick={() => selectHead(null)}
-          class="w-full text-left px-3 py-2 text-xs flex items-center justify-between hover:bg-muted/50 cursor-pointer transition-colors text-muted-foreground italic font-normal"
+          class="w-full text-left px-4 py-3.5 sm:px-3 sm:py-2 min-h-[48px] sm:min-h-0 text-sm sm:text-xs flex items-center justify-between gap-2 hover:bg-muted/50 cursor-pointer transition-colors text-muted-foreground italic font-normal"
         >
           <span>{effectivePlaceholder}</span>
           {#if !selectedHead}
-            <Check class="h-3.5 w-3.5 shrink-0 text-primary" />
+            <Check class="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-primary" />
           {/if}
         </button>
 
         {#if filteredHeads.length === 0}
-          <div class="px-3 py-4 text-center text-xs text-muted-foreground">
+          <div class="px-4 py-5 sm:px-3 sm:py-4 text-center text-sm sm:text-xs text-muted-foreground">
             No {clientType === 'agent' ? 'agents' : 'customers'} matching "{searchQuery}"
           </div>
         {:else}
@@ -189,23 +189,23 @@
             <button
               type="button"
               onclick={() => selectHead(head)}
-              class="w-full text-left px-3 py-2.5 text-xs flex items-center justify-between hover:bg-primary/10 hover:text-primary cursor-pointer transition-colors {isSelected ? 'bg-primary/10 font-bold text-primary' : 'text-foreground'}"
+              class="w-full text-left px-4 py-3.5 sm:px-3 sm:py-2.5 min-h-[52px] sm:min-h-0 text-sm sm:text-xs flex items-center justify-between gap-2 hover:bg-primary/10 active:bg-primary/15 hover:text-primary cursor-pointer transition-colors {isSelected ? 'bg-primary/10 font-bold text-primary' : 'text-foreground'}"
               role="option"
               aria-selected={isSelected}
             >
-              <span class="flex items-center gap-2.5 truncate">
+              <span class="flex items-center gap-3 sm:gap-2.5 min-w-0 flex-1">
                 {#if clientType === 'agent'}
-                  <Building2 class="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
+                  <Building2 class="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
                 {:else}
-                  <User class="h-3.5 w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
+                  <User class="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-muted-foreground group-hover:text-primary" />
                 {/if}
                 <span class="truncate font-semibold">{head.firstName} {head.lastName}</span>
                 {#if head.mobileNo}
-                  <span class="text-muted-foreground font-normal text-[11px] truncate">({head.mobileNo})</span>
+                  <span class="text-muted-foreground font-normal text-xs sm:text-[11px] shrink-0">({head.mobileNo})</span>
                 {/if}
               </span>
               {#if isSelected}
-                <Check class="h-3.5 w-3.5 shrink-0 text-primary" />
+                <Check class="h-4 w-4 sm:h-3.5 sm:w-3.5 shrink-0 text-primary" />
               {/if}
             </button>
           {/each}

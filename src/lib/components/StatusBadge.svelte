@@ -23,14 +23,22 @@
       case 'paid':
       case 'approved':
       case 'completed':
+      case 'converted':
       case 'success':
       case 'active':
         return { variant: 'success' as const, label: formatLabel(status || 'Completed') };
+      case 'followed up':
+      case 'followed_up':
+      case 'qualified':
+      case 'quotation sent':
+      case 'quotation_sent':
+        return { variant: 'default' as const, label: formatLabel(status || 'Followed Up') };
       case 'pending':
       case 'processing':
       case 'partial':
       case 'draft':
         return { variant: 'warning' as const, label: formatLabel(status || 'Pending') };
+      case 'lost':
       case 'document_update_requested':
       case 'document update requested':
       case 'documents_required':

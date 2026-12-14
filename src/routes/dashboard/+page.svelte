@@ -5,7 +5,14 @@
   import StatusBadge from '$lib/components/StatusBadge.svelte';
   import { getDashboardSummary, getDashboardTrend, type DashboardTrendPoint } from '$lib/features/dashboard/api/dashboard-api';
   import { getProfitSummary, type SalesmanProfitSummary } from '$lib/features/profit/api/profit-api';
-  import { getLeads } from '$lib/features/leads/api/leads-api';
+  import {
+    getLeads,
+    getReminderState,
+    formatTelHref,
+    formatWhatsAppUrl,
+    type LeadSummary
+  } from '$lib/features/leads/api/leads-api';
+  import FollowUpModal from '$lib/features/leads/components/FollowUpModal.svelte';
   import { formatDateOnly } from '$lib/formatters/date';
   import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '$lib/components/ui/card';
   import * as Alert from '$lib/components/ui/alert';
@@ -37,9 +44,11 @@
   let summary = $state<any>(null);
   let profitSummary = $state<SalesmanProfitSummary | null>(null);
   let trendPoints = $state<DashboardTrendPoint[]>([]);
-  let dueLeads = $state<any[]>([]);
+  let dueLeads = $state<LeadSummary[]>([]);
   let showReminderModal = $state(false);
   let hasAutoPrompted = $state(false);
+  let selectedLeadForFollowUp = $state<LeadSummary | null>(null);
+  let showFollowUpModal = $state(false);
 
   let abortController: AbortController | null = null;
 
@@ -63,14 +72,9 @@
       trendPoints = trendResult.points ?? [];
 
       if (leadsResult && leadsResult.items) {
-        const today = new Date();
-        dueLeads = leadsResult.items.filter((l: any) => {
-          if (!l.reminderDate) return false;
-          const d = new Date(l.reminderDate);
-          if (isNaN(d.getTime())) return false;
-          const remDate = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-          const todayDate = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-          return remDate <= todayDate;
+        dueLeads = leadsResult.items.filter((l: LeadSummary) => {
+          const st = getReminderState(l.reminderDate, l.status);
+          return st === 'overdue' || st === 'today';
         });
 
         if (dueLeads.length > 0 && !hasAutoPrompted) {
@@ -98,7 +102,7 @@
     };
   });
 
-  function formatServicesDisplay(servicesJson: string | null) {
+  function formatServicesDisplay(servicesJson: string | null | undefined) {
     try {
       const arr = JSON.parse(servicesJson || '[]');
       return arr.join(', ') || 'None';
@@ -496,6 +500,47 @@
                   "{lead.description}"
                 </p>
               {/if}
+
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div class="flex items-center gap-1.5">
+                  <a
+                    href={formatTelHref(lead.countryCode, lead.mobileNo)}
+                    class="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-background hover:bg-muted text-[11px] font-medium text-foreground"
+                  >
+                    <Phone class="h-3 w-3 text-primary" />
+                    <span>Call</span>
+                  </a>
+                  <a
+                    href={formatWhatsAppUrl(lead.countryCode, lead.mobileNo)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800 text-[11px] font-medium"
+                  >
+                    <span>WhatsApp</span>
+                  </a>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onclick={() => { showReminderModal = false; goto(`/leads/${lead.id}`); }}
+                    class="text-xs"
+                  >
+                    Open CRM
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onclick={() => { selectedLeadForFollowUp = lead; showFollowUpModal = true; }}
+                    class="gap-1 text-xs"
+                  >
+                    <CheckCircle2 class="h-3.5 w-3.5" />
+                    <span>Followed Up</span>
+                  </Button>
+                </div>
+              </div>
             </div>
           {/each}
         {/if}
@@ -508,8 +553,8 @@
         </span>
         <div class="flex items-center gap-3">
           <Button variant="outline" size="sm" onclick={() => showReminderModal = false}>Dismiss</Button>
-          <Button onclick={() => { showReminderModal = false; goto('/leads'); }} class="bg-green-600 hover:bg-green-700 text-white gap-1.5" size="sm">
-            <span>View All in Leads Page</span>
+          <Button onclick={() => { showReminderModal = false; goto('/leads'); }} class="gap-1.5" size="sm">
+            <span>View All in Leads CRM</span>
             <ArrowRight class="h-4 w-4" />
           </Button>
         </div>
@@ -518,3 +563,20 @@
     </div>
   </div>
 {/if}
+
+<FollowUpModal
+  lead={selectedLeadForFollowUp}
+  open={showFollowUpModal}
+  onClose={() => { showFollowUpModal = false; selectedLeadForFollowUp = null; }}
+  onSuccess={(updated) => {
+    const st = getReminderState(updated.reminderDate, updated.status);
+    if (st === 'overdue' || st === 'today') {
+      dueLeads = dueLeads.map((l) => (l.id === updated.id ? updated : l));
+    } else {
+      dueLeads = dueLeads.filter((l) => l.id !== updated.id);
+    }
+    if (dueLeads.length === 0) {
+      showReminderModal = false;
+    }
+  }}
+/>
