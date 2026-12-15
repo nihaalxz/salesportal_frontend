@@ -7,10 +7,18 @@
   import CustomerBalanceBadge from '$lib/features/customer-accounts/components/CustomerBalanceBadge.svelte';
   import NationalitySelect from '$lib/components/NationalitySelect.svelte';
   import PhoneCodeSelect from '$lib/components/PhoneCodeSelect.svelte';
-  import { getHeads, getAvailableCountryCodes, type CountryCodeOption } from '$lib/features/heads/api/heads-api';
+  import {
+    getHeads,
+    getHeadsSummary,
+    getAvailableCountryCodes,
+    type CountryCodeOption,
+    type HeadSummaryStats
+  } from '$lib/features/heads/api/heads-api';
+  import KpiCard from '$lib/features/dashboard/components/KpiCard.svelte';
   import { parseHeadsUrlParams, serializeHeadsUrlParams, DEFAULTS } from '$lib/features/heads/utils/url-state';
   import { openCreateHeadModal } from '$lib/services/shortcuts';
   import { countries } from '$lib/utils/countries';
+  import { formatDate } from '$lib/formatters/date';
   import { Card, CardContent } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
@@ -25,17 +33,24 @@
     ChevronLeft, 
     ChevronRight, 
     User, 
-    CreditCard, 
+    Users,
+    Wallet,
+    Scale,
+    ArrowDownLeft,
     Mail, 
     Phone,
     ShieldAlert,
     RefreshCw,
-    Plus
+    Plus,
+    Calendar,
+    X
   } from 'lucide-svelte';
 
   let loading = $state(true);
   let error = $state<any>(null);
   let headsData = $state<any>(null);
+  let summaryStats = $state<HeadSummaryStats | null>(null);
+  let lastSummaryKey = '';
   let searchInputEl = $state<HTMLInputElement | null>(null);
   let searchInput = $state(parseHeadsUrlParams($page.url.searchParams).searchTerm || '');
   let lastUrlSearchTerm = parseHeadsUrlParams($page.url.searchParams).searchTerm || '';
@@ -46,7 +61,7 @@
 
   onMount(() => {
     const handleHeadCreated = () => {
-      fetchHeadsData(searchParamsKey);
+      fetchHeadsData(searchParamsKey, true);
     };
     window.addEventListener('head-created', handleHeadCreated);
     return () => {
@@ -90,10 +105,48 @@
     goto(`?${newQuery.toString()}`, { keepFocus: true });
   }
 
+  function formatLocalYmd(d: Date): string {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function handleDateRangeUpdate(startDate?: string, endDate?: string) {
+    const currentParams = parseHeadsUrlParams($page.url.searchParams);
+    currentParams.startDate = startDate || undefined;
+    currentParams.endDate = endDate || undefined;
+    currentParams.page = 1;
+    const newQuery = serializeHeadsUrlParams(currentParams);
+    goto(`?${newQuery.toString()}`, { replaceState: true, keepFocus: true });
+  }
+
+  function applyDatePreset(preset: 'all' | 'today' | 'this_month' | 'last_month') {
+    const now = new Date();
+    if (preset === 'all') {
+      handleDateRangeUpdate(undefined, undefined);
+      return;
+    }
+    if (preset === 'today') {
+      const ymd = formatLocalYmd(now);
+      handleDateRangeUpdate(ymd, ymd);
+      return;
+    }
+    if (preset === 'this_month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      handleDateRangeUpdate(formatLocalYmd(start), formatLocalYmd(end));
+      return;
+    }
+    const start = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const end = new Date(now.getFullYear(), now.getMonth(), 0);
+    handleDateRangeUpdate(formatLocalYmd(start), formatLocalYmd(end));
+  }
+
   let searchParamsKey = $derived($page.url.searchParams.toString());
   let requestId = 0;
 
-  async function fetchHeadsData(paramsString: string) {
+  async function fetchHeadsData(paramsString: string, forceSummary = false) {
     if (abortController) {
       abortController.abort();
     }
@@ -106,6 +159,8 @@
 
     const urlParams = new URLSearchParams(paramsString);
     const queryParams = parseHeadsUrlParams(urlParams);
+    const summaryFilterKey = `${queryParams.type || ''}|${queryParams.searchTerm || ''}|${queryParams.countryCode || ''}|${queryParams.startDate || ''}|${queryParams.endDate || ''}`;
+    const shouldFetchSummary = forceSummary || summaryStats === null || summaryFilterKey !== lastSummaryKey;
     const urlSearch = queryParams.searchTerm || '';
     if (urlSearch !== lastUrlSearchTerm) {
       lastUrlSearchTerm = urlSearch;
@@ -116,9 +171,30 @@
     }
 
     try {
-      const result = await getHeads(queryParams, controller.signal);
+      const [result, summaryResult] = await Promise.all([
+        getHeads(queryParams, controller.signal),
+        shouldFetchSummary
+          ? getHeadsSummary(
+              {
+                searchTerm: queryParams.searchTerm,
+                type: queryParams.type,
+                countryCode: queryParams.countryCode,
+                startDate: queryParams.startDate,
+                endDate: queryParams.endDate
+              },
+              controller.signal
+            ).catch((summaryErr) => {
+              if (summaryErr?.name === 'AbortError') throw summaryErr;
+              return null;
+            })
+          : Promise.resolve(summaryStats)
+      ]);
       if (thisRequestId === requestId && !controller.signal.aborted) {
         headsData = result;
+        if (shouldFetchSummary && summaryResult) {
+          summaryStats = summaryResult;
+          lastSummaryKey = summaryFilterKey;
+        }
       }
     } catch (err: any) {
       if (err?.name !== 'AbortError' && thisRequestId === requestId) {
@@ -178,7 +254,7 @@
   }
 
   function handleRetry() {
-    fetchHeadsData(searchParamsKey);
+    fetchHeadsData(searchParamsKey, true);
   }
 
   $effect(() => {
@@ -191,6 +267,42 @@
   const pageSizeNum = $derived(parsedParams.pageSize ?? 10);
   const activeTab = $derived(parsedParams.type || 'all');
   const selectedCountryCode = $derived(parsedParams.countryCode || '');
+  const selectedStartDate = $derived(parsedParams.startDate || '');
+  const selectedEndDate = $derived(parsedParams.endDate || '');
+  const activeDatePreset = $derived.by(() => {
+    if (!selectedStartDate && !selectedEndDate) return 'all';
+    const now = new Date();
+    const today = formatLocalYmd(now);
+    if (selectedStartDate === today && selectedEndDate === today) return 'today';
+    const thisMonthStart = formatLocalYmd(new Date(now.getFullYear(), now.getMonth(), 1));
+    const thisMonthEnd = formatLocalYmd(new Date(now.getFullYear(), now.getMonth() + 1, 0));
+    if (selectedStartDate === thisMonthStart && selectedEndDate === thisMonthEnd) return 'this_month';
+    const lastMonthStart = formatLocalYmd(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+    const lastMonthEnd = formatLocalYmd(new Date(now.getFullYear(), now.getMonth(), 0));
+    if (selectedStartDate === lastMonthStart && selectedEndDate === lastMonthEnd) return 'last_month';
+    return 'custom';
+  });
+
+  const totalHeadsCount = $derived(summaryStats?.totalCount ?? headsData?.totalCount ?? 0);
+  const creditToCollect = $derived(Math.abs(summaryStats?.totalNegativeWallet ?? 0));
+  const debitAmount = $derived(summaryStats?.totalPositiveWallet ?? 0);
+  const netAmount = $derived(summaryStats?.totalWallet ?? (debitAmount - creditToCollect));
+
+  const headWalletSample = $derived.by(() => {
+    const items: any[] = headsData?.items ?? [];
+    if (items.length < 2) return [18, 34, 28, 46, 38, 52, 44];
+    return items.slice(0, 7).map((h) => Math.max(8, Math.abs(Number(h.wallet ?? 0)) + 10));
+  });
+  const creditSample = $derived.by(() => {
+    const items: any[] = headsData?.items ?? [];
+    const vals = items.filter((h) => Number(h.wallet ?? 0) < 0).slice(0, 7).map((h) => Math.abs(Number(h.wallet ?? 0)));
+    return vals.length >= 2 ? vals : [24, 42, 30, 56, 38, 48, creditToCollect > 0 ? 52 : 16];
+  });
+  const debitSample = $derived.by(() => {
+    const items: any[] = headsData?.items ?? [];
+    const vals = items.filter((h) => Number(h.wallet ?? 0) > 0).slice(0, 7).map((h) => Number(h.wallet ?? 0));
+    return vals.length >= 2 ? vals : [16, 30, 44, 28, 50, 36, debitAmount > 0 ? 54 : 18];
+  });
 
   $effect(() => {
     const tab = activeTab;
@@ -220,6 +332,121 @@
 </PageHeader>
 
 <div class="space-y-6">
+  <!-- KPI Cards Grid -->
+  {#if loading && !summaryStats && !headsData}
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+      {#each Array(4) as _}
+        <div class="flex flex-col justify-between gap-5 rounded-2xl border border-border/60 bg-card p-5 shadow-sm">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3.5">
+              <Skeleton class="h-11 w-11 rounded-xl" />
+              <div class="space-y-1.5">
+                <Skeleton class="h-4 w-24" />
+                <Skeleton class="h-3 w-20" />
+              </div>
+            </div>
+            <Skeleton class="h-5 w-5 rounded-full" />
+          </div>
+          <div class="flex items-end justify-between gap-3">
+            <div class="space-y-2">
+              <Skeleton class="h-7 w-28" />
+              <Skeleton class="h-3.5 w-24" />
+            </div>
+            <Skeleton class="h-[52px] w-[114px] rounded-lg" />
+          </div>
+        </div>
+      {/each}
+    </div>
+  {:else}
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+      <!-- Total Heads -->
+      <KpiCard
+        id="heads-total"
+        title="Total Heads"
+        subtitle={activeTab === 'customer' ? 'Direct customers' : activeTab === 'agent' ? 'Agency partners' : 'Customers & agents'}
+        infoText="Total registered heads matching the active tab and filters."
+        tone="indigo"
+        variant="nodes"
+        compact
+        series={headWalletSample}
+        deltaText={activeTab === 'all' && summaryStats
+          ? `${summaryStats.customerCount} customers · ${summaryStats.agentCount} agents`
+          : 'Active ledger accounts'}
+        deltaDirection="up"
+      >
+        {#snippet icon()}
+          <Users class="h-4.5 w-4.5" />
+        {/snippet}
+        {#snippet value()}
+          <span>{totalHeadsCount.toLocaleString()}</span>
+        {/snippet}
+      </KpiCard>
+
+      <!-- Credit to Collect -->
+      <KpiCard
+        id="heads-credit-collect"
+        title="Credit to Collect"
+        subtitle="Receivables due"
+        infoText="Total negative wallet balances owed by heads to Texas Travels (receivables to collect)."
+        tone="rose"
+        variant="area"
+        compact
+        series={creditSample}
+        deltaText={creditToCollect > 0 ? 'Outstanding receivables' : 'No pending receivables'}
+        deltaDirection={creditToCollect > 0 ? 'down' : 'up'}
+      >
+        {#snippet icon()}
+          <ArrowDownLeft class="h-4.5 w-4.5" />
+        {/snippet}
+        {#snippet value()}
+          <MoneyDisplay amount={creditToCollect} currency="BHD" class="font-sans! font-bold!" />
+        {/snippet}
+      </KpiCard>
+
+      <!-- Advance Held -->
+      <KpiCard
+        id="heads-debit"
+        title="Advance Held"
+        subtitle="Prepaid credit held"
+        infoText="Total positive advance wallet balances held across matching heads."
+        tone="amber"
+        variant="bars"
+        compact
+        series={debitSample}
+        deltaText={debitAmount > 0 ? 'Advance credit held' : 'No prepaid balances'}
+        deltaDirection={debitAmount > 0 ? 'up' : 'neutral'}
+      >
+        {#snippet icon()}
+          <Wallet class="h-4.5 w-4.5" />
+        {/snippet}
+        {#snippet value()}
+          <MoneyDisplay amount={debitAmount} currency="BHD" class="font-sans! font-bold!" />
+        {/snippet}
+      </KpiCard>
+
+      <!-- Net Amount -->
+      <KpiCard
+        id="heads-net-amount"
+        title="Net Amount"
+        subtitle="Net wallet standing"
+        infoText="Combined net balance across matching heads (Advance Held − Credit to Collect)."
+        tone={netAmount >= 0 ? 'emerald' : 'purple'}
+        variant="area"
+        compact
+        series={headWalletSample}
+        deltaText={netAmount >= 0 ? 'Net prepaid surplus' : 'Net receivable due'}
+        deltaDirection={netAmount >= 0 ? 'up' : 'down'}
+      >
+        {#snippet icon()}
+          <Scale class="h-4.5 w-4.5" />
+        {/snippet}
+        {#snippet value()}
+          <MoneyDisplay amount={netAmount} currency="BHD" class="font-sans! font-bold!" />
+        {/snippet}
+      </KpiCard>
+    </div>
+  {/if}
+
   <!-- Navigation Tabs -->
   <div class="border-b border-border">
     <nav class="flex gap-6 -mb-[1px]">
@@ -245,53 +472,131 @@
   </div>
 
   <!-- Filters Bar -->
-  <div class="flex flex-col sm:flex-row gap-4 items-center justify-between">
-    <div class="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
-      <div class="relative w-full sm:w-64 md:w-80">
-        <Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-        <Input
-          bind:ref={searchInputEl}
-          bind:value={searchInput}
-          oninput={handleSearchInput}
-          placeholder="Search name, email, phone..."
-          class="pl-9 h-10"
-        />
+  <div class="space-y-3">
+    <div class="flex flex-col sm:flex-row gap-4 items-center justify-between">
+      <div class="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto flex-wrap">
+        <div class="relative w-full sm:w-64 md:w-80">
+          <Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+          <Input
+            bind:ref={searchInputEl}
+            bind:value={searchInput}
+            oninput={handleSearchInput}
+            placeholder="Search name, email, phone..."
+            class="pl-9 h-10"
+          />
+        </div>
+
+        <!-- Dynamic Country Code Filter Dropdown -->
+        <div class="w-full sm:w-auto">
+          <select
+            value={selectedCountryCode}
+            onchange={handleCountryCodeChange}
+            disabled={loadingCountryCodes}
+            class="w-full sm:w-auto bg-background border border-input rounded-md px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer h-10 min-w-[170px]"
+            aria-label="Filter by Country Code"
+          >
+            <option value="">All Countries ({availableCountryCodes.reduce((acc, c) => acc + c.count, 0)})</option>
+            {#each availableCountryCodes as opt}
+              <option value={opt.countryCode}>
+                {opt.flag} {opt.countryName} ({opt.countryCode}) ({opt.count})
+              </option>
+            {/each}
+          </select>
+        </div>
       </div>
 
-      <!-- Dynamic Country Code Filter Dropdown -->
-      <div class="w-full sm:w-auto">
+      <div class="flex items-center gap-2 self-end sm:self-auto">
+        <span class="text-xs text-muted-foreground">Rows per page:</span>
         <select
-          value={selectedCountryCode}
-          onchange={handleCountryCodeChange}
-          disabled={loadingCountryCodes}
-          class="w-full sm:w-auto bg-background border border-input rounded-md px-3 py-2 text-xs focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer h-10 min-w-[170px]"
-          aria-label="Filter by Country Code"
+          value={parsedParams.pageSize}
+          onchange={(e) => handlePageSizeChange(parseInt((e.target as HTMLSelectElement).value, 10))}
+          class="bg-background border border-input rounded px-2.5 py-1 text-xs focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
         >
-          <option value="">All Countries ({availableCountryCodes.reduce((acc, c) => acc + c.count, 0)})</option>
-          {#each availableCountryCodes as opt}
-            <option value={opt.countryCode}>
-              {opt.flag} {opt.countryName} ({opt.countryCode}) ({opt.count})
-            </option>
-          {/each}
+          <option value={10}>10</option>
+          <option value={25}>25</option>
+          <option value={50}>50</option>
+          <option value={100}>100</option>
+          <option value={200}>200</option>
+          <option value={500}>500</option>
+          <option value={1000}>1000 (All)</option>
         </select>
       </div>
     </div>
 
-    <div class="flex items-center gap-2 self-end sm:self-auto">
-      <span class="text-xs text-muted-foreground">Rows per page:</span>
-      <select
-        value={parsedParams.pageSize}
-        onchange={(e) => handlePageSizeChange(parseInt((e.target as HTMLSelectElement).value, 10))}
-        class="bg-background border border-input rounded px-2.5 py-1 text-xs focus:ring-1 focus:ring-primary focus:outline-none cursor-pointer"
-      >
-        <option value={10}>10</option>
-        <option value={25}>25</option>
-        <option value={50}>50</option>
-        <option value={100}>100</option>
-        <option value={200}>200</option>
-        <option value={500}>500</option>
-        <option value={1000}>1000 (All)</option>
-      </select>
+    <!-- Datewise Filter Bar -->
+    <div class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 bg-muted/20 px-3 py-2.5">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-xs font-medium text-muted-foreground flex items-center gap-1 mr-1">
+          <Calendar class="h-3.5 w-3.5" />
+          <span>Created Date:</span>
+        </span>
+        <Button
+          variant={activeDatePreset === 'all' ? 'default' : 'outline'}
+          size="sm"
+          class="h-7 text-xs px-2.5 rounded-full"
+          onclick={() => applyDatePreset('all')}
+        >
+          All
+        </Button>
+        <Button
+          variant={activeDatePreset === 'today' ? 'default' : 'outline'}
+          size="sm"
+          class="h-7 text-xs px-2.5 rounded-full"
+          onclick={() => applyDatePreset('today')}
+        >
+          Today
+        </Button>
+        <Button
+          variant={activeDatePreset === 'this_month' ? 'default' : 'outline'}
+          size="sm"
+          class="h-7 text-xs px-2.5 rounded-full"
+          onclick={() => applyDatePreset('this_month')}
+        >
+          This Month
+        </Button>
+        <Button
+          variant={activeDatePreset === 'last_month' ? 'default' : 'outline'}
+          size="sm"
+          class="h-7 text-xs px-2.5 rounded-full"
+          onclick={() => applyDatePreset('last_month')}
+        >
+          Last Month
+        </Button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex items-center gap-1.5">
+          <label for="headsStartDate" class="text-[11px] font-medium text-muted-foreground">From</label>
+          <input
+            id="headsStartDate"
+            type="date"
+            value={selectedStartDate}
+            onchange={(e) => handleDateRangeUpdate(e.currentTarget.value || undefined, selectedEndDate || undefined)}
+            class="h-8 text-xs bg-background border border-input rounded-md px-2.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+        </div>
+        <div class="flex items-center gap-1.5">
+          <label for="headsEndDate" class="text-[11px] font-medium text-muted-foreground">To</label>
+          <input
+            id="headsEndDate"
+            type="date"
+            value={selectedEndDate}
+            onchange={(e) => handleDateRangeUpdate(selectedStartDate || undefined, e.currentTarget.value || undefined)}
+            class="h-8 text-xs bg-background border border-input rounded-md px-2.5 text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+          />
+        </div>
+        {#if selectedStartDate || selectedEndDate}
+          <Button
+            variant="ghost"
+            size="sm"
+            class="h-8 text-xs px-2 text-muted-foreground hover:text-foreground gap-1"
+            onclick={() => handleDateRangeUpdate(undefined, undefined)}
+          >
+            <X class="h-3.5 w-3.5" />
+            <span>Clear</span>
+          </Button>
+        {/if}
+      </div>
     </div>
   </div>
 
@@ -334,6 +639,8 @@
         <p class="text-sm text-muted-foreground mt-1 max-w-sm">
           {#if parsedParams.searchTerm}
             No Heads match your search criteria "{parsedParams.searchTerm}". Try clearing search.
+          {:else if parsedParams.startDate || parsedParams.endDate}
+            No Heads match the selected date range{activeTab === 'agent' ? ' (date filtering applies to customer heads with creation dates)' : ''}.
           {:else if parsedParams.countryCode}
             No {activeTab === 'agent' ? 'agents' : 'customer Heads'} found for country code {parsedParams.countryCode}.
           {:else}
@@ -389,6 +696,24 @@
                 </div>
               </th>
               <th class="px-6 py-4">Status</th>
+              <th
+                onclick={() => handleSort('createdAt')}
+                class="px-6 py-4 cursor-pointer hover:bg-muted/80 transition-colors"
+                aria-sort={parsedParams.sortBy === 'createdAt' ? (parsedParams.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'}
+              >
+                <div class="flex items-center gap-1.5">
+                  <span>Created</span>
+                  {#if parsedParams.sortBy === 'createdAt'}
+                    {#if parsedParams.sortOrder === 'asc'}
+                      <ArrowUp class="h-3.5 w-3.5" />
+                    {:else}
+                      <ArrowDown class="h-3.5 w-3.5" />
+                    {/if}
+                  {:else}
+                    <ArrowUpDown class="h-3.5 w-3.5 text-muted-foreground/50" />
+                  {/if}
+                </div>
+              </th>
 
             </tr>
           </thead>
@@ -426,6 +751,9 @@
                 </td>
                 <td class="px-6 py-4">
                   <StatusBadge status={head.status} />
+                </td>
+                <td class="px-6 py-4 text-xs text-muted-foreground whitespace-nowrap font-mono">
+                  {head.createdAt ? formatDate(head.createdAt) : '—'}
                 </td>
 
               </tr>

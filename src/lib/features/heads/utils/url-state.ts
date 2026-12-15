@@ -1,6 +1,6 @@
 import type { HeadsQueryParams } from '../api/heads-api';
 
-export const DEFAULTS: Required<Omit<HeadsQueryParams, 'searchTerm' | 'type' | 'countryCode'>> = {
+export const DEFAULTS: Required<Omit<HeadsQueryParams, 'searchTerm' | 'type' | 'countryCode' | 'startDate' | 'endDate'>> = {
   page: 1,
   pageSize: 10,
   sortBy: 'lastName',
@@ -9,6 +9,7 @@ export const DEFAULTS: Required<Omit<HeadsQueryParams, 'searchTerm' | 'type' | '
 
 const ALLOWED_SORT_BY = ['firstName', 'lastName', 'wallet', 'createdAt'];
 const ALLOWED_SORT_ORDER = ['asc', 'desc'];
+const DATE_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * Parses URLSearchParams into strongly-typed HeadsQueryParams, applying strict boundaries and fallbacks.
@@ -21,6 +22,8 @@ export function parseHeadsUrlParams(searchParams: URLSearchParams): HeadsQueryPa
   const sortOrderStr = searchParams.get('sortOrder');
   const type = searchParams.get('type');
   const countryCode = searchParams.get('countryCode');
+  const startDateRaw = searchParams.get('startDate')?.trim() || '';
+  const endDateRaw = searchParams.get('endDate')?.trim() || '';
 
   let page = DEFAULTS.page;
   if (pageStr) {
@@ -55,7 +58,9 @@ export function parseHeadsUrlParams(searchParams: URLSearchParams): HeadsQueryPa
     sortBy,
     sortOrder,
     type: type?.trim() || 'customer',
-    countryCode: countryCode?.trim() || undefined
+    countryCode: countryCode?.trim() || undefined,
+    startDate: DATE_YMD_REGEX.test(startDateRaw) ? startDateRaw : undefined,
+    endDate: DATE_YMD_REGEX.test(endDateRaw) ? endDateRaw : undefined
   };
 }
 
@@ -85,6 +90,12 @@ export function serializeHeadsUrlParams(params: HeadsQueryParams): URLSearchPara
   }
   if (params.countryCode?.trim()) {
     searchParams.set('countryCode', params.countryCode.trim());
+  }
+  if (params.startDate?.trim()) {
+    searchParams.set('startDate', params.startDate.trim());
+  }
+  if (params.endDate?.trim()) {
+    searchParams.set('endDate', params.endDate.trim());
   }
 
   return searchParams;

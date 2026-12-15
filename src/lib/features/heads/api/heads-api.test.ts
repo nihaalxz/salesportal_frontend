@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getHeads, getHeadById, getHeadLedger, createHead } from './heads-api';
+import { getHeads, getHeadsSummary, getHeadById, getHeadLedger, createHead } from './heads-api';
 
 describe('Heads API Module', () => {
   const globalFetchMock = vi.fn();
@@ -83,5 +83,62 @@ describe('Heads API Module', () => {
     expect(calledUrl).toContain('/api/sales/heads');
     expect(options.method).toBe('POST');
     expect(JSON.parse(options.body as string)).toEqual(payload);
+  });
+
+  it('should call getHeadsSummary with active filter params', async () => {
+    const mockSummary = {
+      totalCount: 12,
+      customerCount: 9,
+      agentCount: 3,
+      totalWallet: -150,
+      totalPositiveWallet: 100,
+      totalNegativeWallet: -250
+    };
+    globalFetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => mockSummary
+    } as Response);
+
+    const res = await getHeadsSummary({ type: 'customer', searchTerm: 'ali', countryCode: '+973' });
+    expect(res).toEqual(mockSummary);
+
+    const calledUrl = globalFetchMock.mock.calls[0][0] as string;
+    expect(calledUrl).toContain('/api/sales/heads/summary?type=customer&searchTerm=ali&countryCode=%2B973');
+  });
+
+  it('should fallback to getHeads aggregation if summary endpoint returns 404', async () => {
+    globalFetchMock
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        statusText: 'Not Found',
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ status: 404, title: 'Not Found' })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          totalCount: 3,
+          items: [
+            { id: 1, type: 'customer', wallet: -120 },
+            { id: 2, type: 'customer', wallet: 50 },
+            { id: 3, type: 'agent', wallet: -30 }
+          ]
+        })
+      } as Response);
+
+    const res = await getHeadsSummary({ type: 'customer' });
+    expect(res).toEqual({
+      totalCount: 3,
+      customerCount: 2,
+      agentCount: 1,
+      totalWallet: -100,
+      totalPositiveWallet: 50,
+      totalNegativeWallet: -150
+    });
   });
 });

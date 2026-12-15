@@ -3,7 +3,14 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
-  import { getDashboardSummary, getDashboardTrend, type DashboardTrendPoint } from '$lib/features/dashboard/api/dashboard-api';
+  import {
+    getDashboardSummary,
+    getDashboardTrend,
+    getProfileTargetMetrics,
+    type DashboardTrendPoint,
+    type ProfileTargetMetrics
+  } from '$lib/features/dashboard/api/dashboard-api';
+  import KpiCard from '$lib/features/dashboard/components/KpiCard.svelte';
   import { getProfitSummary, type SalesmanProfitSummary } from '$lib/features/profit/api/profit-api';
   import {
     getLeads,
@@ -43,6 +50,7 @@
   let error = $state<any>(null);
   let summary = $state<any>(null);
   let profitSummary = $state<SalesmanProfitSummary | null>(null);
+  let targetMetrics = $state<ProfileTargetMetrics | null>(null);
   let trendPoints = $state<DashboardTrendPoint[]>([]);
   let dueLeads = $state<LeadSummary[]>([]);
   let showReminderModal = $state(false);
@@ -61,14 +69,16 @@
     loading = true;
     error = null;
     try {
-      const [summaryResult, profitSummaryResult, trendResult, leadsResult] = await Promise.all([
+      const [summaryResult, profitSummaryResult, targetMetricsResult, trendResult, leadsResult] = await Promise.all([
         getDashboardSummary(abortController.signal),
         getProfitSummary().catch(() => null),
+        getProfileTargetMetrics(abortController.signal).catch(() => null),
         getDashboardTrend(abortController.signal).catch(() => ({ points: [] })),
         getLeads({ pageSize: 100 }, abortController.signal).catch(() => ({ items: [], totalCount: 0 }))
       ]);
       summary = summaryResult;
       profitSummary = profitSummaryResult;
+      targetMetrics = targetMetricsResult;
       trendPoints = trendResult.points ?? [];
 
       if (leadsResult && leadsResult.items) {
@@ -153,6 +163,43 @@
   const trendTotal = $derived(trendPoints.reduce((s, p) => s + p.totalValue, 0));
 
   const monthlyFinalizedProfit = $derived(profitSummary?.monthlyProfit ?? 0);
+  const monthlySales = $derived(targetMetrics?.monthlyVolume ?? trendTotal);
+  const monthlySalesTargetPct = $derived(
+    targetMetrics?.monthlyTarget && targetMetrics.monthlyTarget > 0
+      ? Math.round((monthlySales / targetMetrics.monthlyTarget) * 100)
+      : null
+  );
+  const monthlyProfitTargetPct = $derived(
+    targetMetrics?.profitTarget && targetMetrics.profitTarget > 0
+      ? Math.round((monthlyFinalizedProfit / targetMetrics.profitTarget) * 100)
+      : null
+  );
+  const salesSparkSeries = $derived(
+    trendPoints.length > 1
+      ? trendPoints.map((p) => p.totalValue)
+      : [22, 38, 34, 44, 32, 54, 48]
+  );
+  const profitSparkSeries = $derived(
+    trendPoints.length > 1
+      ? trendPoints.map((p, idx) => Math.max(10, p.bookingCount * 14 + (idx % 2 === 0 ? 12 : 24)))
+      : [18, 34, 48, 30, 16, 40, 62]
+  );
+  const receiptSparkSeries = $derived(
+    trendPoints.length > 1
+      ? trendPoints.map((p, idx) => Math.max(8, p.bookingCount * 10 + (idx % 2 === 1 ? 22 : 12)))
+      : [20, 36, 26, 42, 22, 38, 30]
+  );
+  const accountsSparkSeries = $derived(
+    distribution.length > 1
+      ? distribution.slice(0, 7).map((d) => Math.max(8, d.count * 8 + 10))
+      : [22, 34, 28, 46, 38, 52, 44]
+  );
+  const creditSparkSeries = $derived.by(() => {
+    const receivables = Number(summary?.totalReceivables ?? 0);
+    const tail = receivables > 0 ? 34 : 18;
+    return [46, 36, 48, 34, 26, 30, tail];
+  });
+  const leadsSparkSeries = $derived([14, 26, 20, 44, Math.max(20, dueLeads.length * 14), 22, 16]);
   const currentMonthLabel = new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   let hoveredIndex = $state<number | null>(null);
@@ -188,18 +235,28 @@
   </div>
 
 {:else if loading}
-  <!-- Skeletons representing cards grid -->
-  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
+  <!-- Skeletons representing KPI cards grid -->
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
     {#each Array(6) as _}
-      <Card>
-        <CardHeader class="pb-2">
-          <Skeleton class="h-4 w-28" />
-        </CardHeader>
-        <CardContent>
-          <Skeleton class="h-8 w-16 mb-1" />
-          <Skeleton class="h-3 w-36" />
-        </CardContent>
-      </Card>
+      <div class="flex flex-col justify-between gap-5 rounded-2xl border border-border/60 bg-card p-5 shadow-sm">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3.5">
+            <Skeleton class="h-11 w-11 rounded-xl" />
+            <div class="space-y-1.5">
+              <Skeleton class="h-4 w-28" />
+              <Skeleton class="h-3 w-20" />
+            </div>
+          </div>
+          <Skeleton class="h-5 w-5 rounded-full" />
+        </div>
+        <div class="flex items-end justify-between gap-3">
+          <div class="space-y-2">
+            <Skeleton class="h-7 w-32" />
+            <Skeleton class="h-3.5 w-24" />
+          </div>
+          <Skeleton class="h-[52px] w-[114px] rounded-lg" />
+        </div>
+      </div>
     {/each}
   </div>
   <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -215,121 +272,157 @@
 
 {:else if summary}
   <!-- Stat Cards Grid -->
-  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 mb-8">
-    <!-- Total Sales -->
-    <Card class="border-l-4 border-l-primary bg-card">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Total Sales</span>
-          <DollarSign class="h-4 w-4 text-muted-foreground" />
-        </div>
-        <div class="text-2xl font-bold mt-2 text-foreground font-mono">
-          <MoneyDisplay amount={summary.totalPayableAmount} currency="BHD" />
-        </div>
-        <p class="text-[10px] text-muted-foreground mt-1.5 flex justify-between">
-          <span>Paid: <strong class="text-green-600 font-mono">{summary.totalPaidAmount || 0} BHD</strong></span>
-          <span>Pending: <strong class="text-destructive font-mono">{summary.totalPendingAmount || 0} BHD</strong></span>
-        </p>
-      </CardContent>
-    </Card>
+  <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 mb-8">
+    <!-- Monthly Sales -->
+    <KpiCard
+      id="monthly-sales"
+      title="Monthly Sales"
+      subtitle={currentMonthLabel}
+      infoText="Current month booking sales volume ({monthlySalesTargetPct !== null ? `${monthlySalesTargetPct}% of target` : '7d trend shown'}). All-time paid: {summary.totalPaidAmount || 0} BHD · Pending: {summary.totalPendingAmount || 0} BHD."
+      tone="indigo"
+      variant="area"
+      series={salesSparkSeries}
+      deltaText={monthlySalesTargetPct !== null
+        ? `${monthlySalesTargetPct}% of monthly target`
+        : `${trendTotal.toFixed(3)} BHD in 7d`}
+      deltaDirection={monthlySales > 0 ? 'up' : 'neutral'}
+    >
+      {#snippet icon()}
+        <DollarSign class="h-5 w-5" />
+      {/snippet}
+      {#snippet value()}
+        <MoneyDisplay amount={monthlySales} currency="BHD" class="font-sans! font-bold!" />
+      {/snippet}
+    </KpiCard>
 
     <!-- Monthly Finalized Profit -->
-    <Card class="border-l-4 border-l-emerald-600 bg-card">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Monthly Finalized Profit</span>
-          <CheckCircle2 class="h-4 w-4 text-emerald-600" />
-        </div>
-        <div class="text-2xl font-bold mt-2 text-emerald-600 dark:text-emerald-400 font-mono">
-          <MoneyDisplay amount={monthlyFinalizedProfit} currency="BHD" />
-        </div>
-        <p class="text-[10px] text-muted-foreground mt-1.5 flex items-center justify-between">
-          <span>Settled deals ({currentMonthLabel})</span>
-          <button
-            type="button"
-            onclick={() => goto('/profile?tab=targets')}
-            class="text-emerald-600 dark:text-emerald-400 hover:underline font-medium cursor-pointer"
-          >
-            View Breakdown →
-          </button>
-        </p>
-      </CardContent>
-    </Card>
+    <KpiCard
+      id="monthly-profit"
+      title="Monthly Finalized Profit"
+      subtitle="Settled deals · {currentMonthLabel}"
+      infoText="Net finalized profit earned from settled deals during {currentMonthLabel}."
+      tone="emerald"
+      variant="bars"
+      series={profitSparkSeries}
+      deltaText={monthlyProfitTargetPct !== null
+        ? `${monthlyProfitTargetPct}% of profit target`
+        : `${profitSummary?.finalizedCount ?? 0} settled deals`}
+      deltaDirection={monthlyFinalizedProfit >= 0 ? 'up' : 'down'}
+    >
+      {#snippet icon()}
+        <CheckCircle2 class="h-5 w-5" />
+      {/snippet}
+      {#snippet value()}
+        <MoneyDisplay amount={monthlyFinalizedProfit} currency="BHD" class="font-sans! font-bold!" />
+      {/snippet}
+      {#snippet footerAction()}
+        <button
+          type="button"
+          onclick={() => goto('/profile?tab=targets')}
+          class="font-medium text-emerald-600/90 dark:text-emerald-400/90 hover:underline cursor-pointer"
+        >
+          View Breakdown →
+        </button>
+      {/snippet}
+    </KpiCard>
 
     <!-- Credit to Collect -->
-    <Card class="border-l-4 border-l-amber-500 bg-card">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Credit to Collect</span>
-          <CreditCard class="h-4 w-4 text-amber-500" />
-        </div>
-        <div class="text-2xl font-bold mt-2 text-foreground font-mono">
-          <MoneyDisplay amount={summary.totalReceivables} currency="BHD" />
-        </div>
-        <p class="text-[10px] text-muted-foreground mt-1.5">Sum of negative balances (heads & agents)</p>
-      </CardContent>
-    </Card>
+    <KpiCard
+      id="credit-collect"
+      title="Credit to Collect"
+      subtitle="Heads & agents"
+      infoText="Sum of outstanding negative balances across customer and agent heads."
+      tone="amber"
+      variant="area"
+      series={creditSparkSeries}
+      deltaText={(summary.totalReceivables || 0) > 0 ? 'Outstanding receivables' : 'All balances clear'}
+      deltaDirection={(summary.totalReceivables || 0) > 0 ? 'down' : 'up'}
+    >
+      {#snippet icon()}
+        <CreditCard class="h-5 w-5" />
+      {/snippet}
+      {#snippet value()}
+        <MoneyDisplay amount={summary.totalReceivables} currency="BHD" class="font-sans! font-bold!" />
+      {/snippet}
+    </KpiCard>
 
-    <!-- Due Lead Reminders Widget -->
-    <Card class="border-l-4 {dueLeads.length > 0 ? 'border-l-red-500 bg-red-500/5' : 'border-l-amber-500 bg-card'}">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Due Lead Reminders</span>
-          <div class="relative">
-            <Bell class="h-4 w-4 {dueLeads.length > 0 ? 'text-red-500 animate-bounce' : 'text-amber-500'}" />
-            {#if dueLeads.length > 0}
-              <span class="absolute -top-1 -right-1 h-2 w-2 rounded-full bg-red-600 animate-ping"></span>
-            {/if}
-          </div>
-        </div>
-        <div class="text-2xl font-bold mt-2 text-foreground font-mono flex items-center gap-2">
+    <!-- Due Lead Reminders -->
+    <KpiCard
+      id="due-leads"
+      title="Due Lead Reminders"
+      subtitle="Today & overdue"
+      infoText="Leads whose scheduled follow-up reminder is due today or past due."
+      tone="rose"
+      variant="nodes"
+      series={leadsSparkSeries}
+      alert={dueLeads.length > 0}
+      deltaText={dueLeads.length > 0 ? 'Needs follow-up' : 'All caught up'}
+      deltaDirection={dueLeads.length > 0 ? 'up' : 'neutral'}
+    >
+      {#snippet icon()}
+        <Bell class="h-5 w-5 {dueLeads.length > 0 ? 'animate-bounce' : ''}" />
+      {/snippet}
+      {#snippet value()}
+        <div class="flex items-center gap-2.5">
           <span>{dueLeads.length}</span>
           {#if dueLeads.length > 0}
-            <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-red-100 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-300/50">
-              Needs Follow-up
+            <span class="rounded-full border border-rose-300/60 bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:border-rose-500/30 dark:bg-rose-950/50 dark:text-rose-300">
+              Due Now
             </span>
           {/if}
         </div>
-        <div class="mt-2 flex items-center justify-between">
-          <p class="text-[10px] text-muted-foreground">Follow-ups due today or past due</p>
-          <Button onclick={() => showReminderModal = true} variant="outline" size="sm" class="h-7 text-xs px-2.5 gap-1 border-primary/30 hover:bg-primary/10 text-primary">
-            <span>Check Pop-up</span>
-            <ExternalLink class="h-3 w-3" />
-          </Button>
-        </div>
-      </CardContent>
-    </Card>
+      {/snippet}
+      {#snippet footerAction()}
+        <button
+          type="button"
+          onclick={() => (showReminderModal = true)}
+          class="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer"
+        >
+          <span>Check Pop-up</span>
+          <ExternalLink class="h-3 w-3" />
+        </button>
+      {/snippet}
+    </KpiCard>
 
     <!-- Pending Receipts -->
-    <Card class="border-l-4 border-l-purple-500 bg-card">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Pending Receipts</span>
-          <FileText class="h-4 w-4 text-purple-500" />
-        </div>
-        <div class="text-2xl font-bold mt-2 text-foreground font-mono">
-          {summary.pendingReceipts || 0}
-        </div>
-        <p class="text-[10px] text-muted-foreground mt-1.5">Receipts awaiting accountant approval</p>
-      </CardContent>
-    </Card>
+    <KpiCard
+      id="pending-receipts"
+      title="Pending Receipts"
+      subtitle="Awaiting approval"
+      infoText="Receipts awaiting accountant review and bank/cash allocation."
+      tone="purple"
+      variant="bars"
+      series={receiptSparkSeries}
+      deltaText={(summary.pendingReceipts || 0) > 0 ? 'In accounts queue' : 'Queue clear'}
+      deltaDirection={(summary.pendingReceipts || 0) > 0 ? 'neutral' : 'up'}
+    >
+      {#snippet icon()}
+        <FileText class="h-5 w-5" />
+      {/snippet}
+      {#snippet value()}
+        <span>{summary.pendingReceipts || 0}</span>
+      {/snippet}
+    </KpiCard>
 
-    <!-- Customer Heads -->
-    <Card class="border-l-4 border-l-blue-500 bg-card">
-      <CardContent class="pt-6">
-        <div class="flex items-center justify-between">
-          <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Accounts Summary</span>
-          <Users class="h-4 w-4 text-blue-500" />
-        </div>
-        <div class="text-2xl font-bold mt-2 text-foreground font-mono">
-          {summary.totalHeads}
-        </div>
-        <p class="text-[10px] text-muted-foreground mt-1.5 flex gap-2 items-center">
-          <Sparkles class="h-3.5 w-3.5 text-primary shrink-0" />
-          <span>Active Leads: <strong>{summary.activeLeads}</strong></span>
-        </p>
-      </CardContent>
-    </Card>
+    <!-- Accounts Summary -->
+    <KpiCard
+      id="accounts-summary"
+      title="Accounts Summary"
+      subtitle="Registered heads"
+      infoText="Total registered customer/agent heads and currently active sales leads."
+      tone="sky"
+      variant="nodes"
+      series={accountsSparkSeries}
+      deltaText="{summary.activeLeads} active leads"
+      deltaDirection="up"
+    >
+      {#snippet icon()}
+        <Users class="h-5 w-5" />
+      {/snippet}
+      {#snippet value()}
+        <span>{summary.totalHeads}</span>
+      {/snippet}
+    </KpiCard>
   </div>
 
   <!-- Operational Visualizations Grid -->

@@ -14,6 +14,25 @@ export interface HeadsQueryParams {
   sortOrder?: string;
   type?: string;
   countryCode?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+export interface HeadSummaryStats {
+  totalCount: number;
+  customerCount: number;
+  agentCount: number;
+  totalWallet: number;
+  totalPositiveWallet: number;
+  totalNegativeWallet: number;
+}
+
+export interface HeadSummaryStatsQueryParams {
+  searchTerm?: string;
+  type?: string;
+  countryCode?: string;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface CountryCodeOption {
@@ -94,6 +113,46 @@ export async function getOutstandingBookings(
 /**
  * Looks up active heads by search term. Pass type='agent' for agency accounts, type='customer' (default) for direct customers.
  */
+/**
+ * Fetches aggregate KPI statistics across all matching customer/agent Heads.
+ * Falls back to paginated full fetch if the backend summary endpoint is unavailable.
+ */
+export async function getHeadsSummary(
+  params: HeadSummaryStatsQueryParams = {},
+  signal?: AbortSignal
+): Promise<HeadSummaryStats> {
+  try {
+    return await apiFetch<HeadSummaryStats>('/api/sales/heads/summary', {
+      params: params as Record<string, string | number | boolean | null | undefined>,
+      signal
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err;
+    const all = await getHeads({ ...params, page: 1, pageSize: 1000 }, signal);
+    const items = all.items ?? [];
+    let customerCount = 0;
+    let agentCount = 0;
+    let totalPositiveWallet = 0;
+    let totalNegativeWallet = 0;
+    for (const item of items) {
+      const t = (item.type || '').toLowerCase();
+      if (t === 'agent') agentCount++;
+      else customerCount++;
+      const w = Number(item.wallet ?? 0);
+      if (w > 0) totalPositiveWallet += w;
+      else if (w < 0) totalNegativeWallet += w;
+    }
+    return {
+      totalCount: all.totalCount ?? items.length,
+      customerCount,
+      agentCount,
+      totalWallet: totalPositiveWallet + totalNegativeWallet,
+      totalPositiveWallet,
+      totalNegativeWallet
+    };
+  }
+}
+
 /**
  * Fetches distinct available country codes and countries for heads.
  */

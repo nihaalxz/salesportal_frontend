@@ -10,8 +10,10 @@
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
+  import HeadSelect from '$lib/components/HeadSelect.svelte';
   import { authState } from '$lib/auth/session';
   import { apiFetch, getAvatarUrl } from '$lib/api/client';
+  import { lookupHeads } from '$lib/features/heads/api/heads-api';
   import {
     getProfileTargetMetrics,
     getProfileSalaryWallet,
@@ -49,7 +51,9 @@
     Wallet,
     ArrowDownLeft,
     ArrowUpRight,
-    Info
+    Info,
+    Users,
+    X
   } from 'lucide-svelte';
 
   // Profile image upload state
@@ -80,6 +84,9 @@
   type DatePreset = 'today' | 'this_month' | 'last_month' | 'last_3_months';
   let datePreset = $state<DatePreset>('this_month');
   let selectedServiceFilter = $state<string>('All');
+  let selectedHeadOptionId = $state<number>(0);
+  let headOptions = $state<any[]>([]);
+  let loadingHeads = $state(false);
   let searchTerm = $state('');
   let currentPage = $state(1);
   const itemsPerPage = 10;
@@ -127,12 +134,37 @@
 
     const salaryPromise = loadSalaryWallet();
 
+    loadingHeads = true;
+    const headsPromise = Promise.all([
+      lookupHeads('', 1000, 'customer').catch(() => []),
+      lookupHeads('', 1000, 'agent').catch(() => [])
+    ])
+      .then(([customers, agents]) => {
+        const customerItems = (customers || []).map((c: any) => ({
+          ...c,
+          firstName: c.firstName || '',
+          lastName: c.lastName || '',
+          type: 'customer'
+        }));
+        const agentItems = (agents || []).map((a: any) => ({
+          ...a,
+          id: a.id > 0 ? -a.id : a.id,
+          firstName: a.firstName || a.companyName || 'Agent',
+          lastName: [a.lastName, 'Agent'].filter(Boolean).join(' · '),
+          type: 'agent'
+        }));
+        headOptions = [...customerItems, ...agentItems];
+      })
+      .finally(() => {
+        loadingHeads = false;
+      });
+
     try {
       allApplications = await fetchSalesmanApplicationProfitList();
     } catch {
       allApplications = [];
     } finally {
-      await Promise.all([targetMetricsPromise, salaryPromise]);
+      await Promise.all([targetMetricsPromise, salaryPromise, headsPromise]);
       isLoadingApplications = false;
       isRefreshing = false;
     }
@@ -495,8 +527,49 @@
     return { startDateStr: thisMonth.startDate, endDateStr: thisMonth.endDate, label: 'This Month' };
   });
 
+  const isLastThreeMonths = $derived(datePreset === 'last_3_months');
+
+  const mergedHeadOptions = $derived.by(() => {
+    const map = new Map<number, any>();
+    for (const opt of headOptions) {
+      map.set(Number(opt.id), opt);
+    }
+    for (const item of allApplications) {
+      if (item.headId && item.headId > 0 && !map.has(item.headId)) {
+        map.set(item.headId, {
+          id: item.headId,
+          firstName: item.headName || item.clientName || `Head #${item.headId}`,
+          lastName: '',
+          type: 'customer'
+        });
+      } else if (item.agentId && item.agentId > 0 && !map.has(-item.agentId)) {
+        map.set(-item.agentId, {
+          id: -item.agentId,
+          firstName: item.headName || item.clientName || `Agent #${item.agentId}`,
+          lastName: 'Agent',
+          type: 'agent'
+        });
+      }
+    }
+    return Array.from(map.values());
+  });
+
+  const selectedHeadLabel = $derived.by(() => {
+    if (!selectedHeadOptionId) return '';
+    const match = mergedHeadOptions.find(h => Number(h.id) === Number(selectedHeadOptionId));
+    if (!match) return '';
+    return `${match.firstName || ''} ${match.lastName || ''}`.trim();
+  });
+
   const matchingMetaApplications = $derived.by(() => {
     let list = allApplications;
+
+    if (selectedHeadOptionId > 0) {
+      list = list.filter(item => item.headId === selectedHeadOptionId);
+    } else if (selectedHeadOptionId < 0) {
+      const targetAgentId = Math.abs(selectedHeadOptionId);
+      list = list.filter(item => item.agentId === targetAgentId);
+    }
 
     if (selectedServiceFilter !== 'All') {
       list = list.filter(item => item.serviceType.toLowerCase() === selectedServiceFilter.toLowerCase());
@@ -507,6 +580,7 @@
       list = list.filter(item =>
         item.documentNumber.toLowerCase().includes(term) ||
         item.clientName.toLowerCase().includes(term) ||
+        (item.headName && item.headName.toLowerCase().includes(term)) ||
         item.serviceType.toLowerCase().includes(term)
       );
     }
@@ -554,6 +628,90 @@
       };
     }).filter(b => b.bookingCount > 0 || b.finalizedCount > 0);
 
+    type HeadAgg = {
+      headKey: string;
+      optionId: number;
+      headName: string;
+      headType: 'Customer' | 'Agent' | 'Walk-in';
+      bookingCount: number;
+      finalizedCount: number;
+      payableAmount: number;
+      supplierCost: number;
+      profitAmount: number;
+    };
+
+    const headMap = new Map<string, HeadAgg>();
+    function getHeadMeta(item: ApplicationProfitItem): { key: string; optionId: number; name: string; headType: 'Customer' | 'Agent' | 'Walk-in' } {
+      if (item.headId && item.headId > 0) {
+        const opt = mergedHeadOptions.find(h => Number(h.id) === item.headId);
+        const optName = opt ? `${opt.firstName || ''} ${opt.lastName || ''}`.trim() : '';
+        return {
+          key: `customer:${item.headId}`,
+          optionId: item.headId,
+          name: item.headName || optName || item.clientName || `Head #${item.headId}`,
+          headType: 'Customer'
+        };
+      }
+      if (item.agentId && item.agentId > 0) {
+        const opt = mergedHeadOptions.find(h => Number(h.id) === -item.agentId!);
+        const optName = opt ? `${opt.firstName || ''}`.trim() : '';
+        return {
+          key: `agent:${item.agentId}`,
+          optionId: -item.agentId,
+          name: item.headName || optName || item.clientName || `Agent #${item.agentId}`,
+          headType: 'Agent'
+        };
+      }
+      const fallbackLabel = (item.headName || item.clientName || 'Walk-in / Unassigned').trim();
+      return {
+        key: `unassigned:${fallbackLabel.toLowerCase()}`,
+        optionId: 0,
+        name: fallbackLabel,
+        headType: 'Walk-in'
+      };
+    }
+
+    for (const item of bookedList) {
+      const meta = getHeadMeta(item);
+      const existing = headMap.get(meta.key) ?? {
+        headKey: meta.key,
+        optionId: meta.optionId,
+        headName: meta.name,
+        headType: meta.headType,
+        bookingCount: 0,
+        finalizedCount: 0,
+        payableAmount: 0,
+        supplierCost: 0,
+        profitAmount: 0
+      };
+      existing.bookingCount += 1;
+      existing.payableAmount += item.payableAmount;
+      existing.supplierCost += item.supplierCost;
+      headMap.set(meta.key, existing);
+    }
+
+    for (const item of closedList) {
+      const meta = getHeadMeta(item);
+      const existing = headMap.get(meta.key) ?? {
+        headKey: meta.key,
+        optionId: meta.optionId,
+        headName: meta.name,
+        headType: meta.headType,
+        bookingCount: 0,
+        finalizedCount: 0,
+        payableAmount: 0,
+        supplierCost: 0,
+        profitAmount: 0
+      };
+      existing.finalizedCount += 1;
+      existing.profitAmount += item.profitAmount;
+      headMap.set(meta.key, existing);
+    }
+
+    const headBreakdown = Array.from(headMap.values()).sort(
+      (a, b) => b.profitAmount - a.profitAmount || b.bookingCount - a.bookingCount
+    );
+
     return {
       totalSales,
       totalCost,
@@ -561,7 +719,8 @@
       settledProfit,
       totalBookings,
       settledBookings,
-      breakdown
+      breakdown,
+      headBreakdown
     };
   });
 
@@ -576,6 +735,7 @@
   $effect(() => {
     datePreset;
     selectedServiceFilter;
+    selectedHeadOptionId;
     searchTerm;
     currentPage = 1;
   });
@@ -973,8 +1133,8 @@
               </Button>
             </div>
 
-            <!-- Service filter pills and search bar -->
-            <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 pt-1">
+            <!-- Service filter pills, head filter and search bar -->
+            <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-1">
               <div class="flex flex-wrap items-center gap-1.5">
                 {#each ['All', 'Visa', 'VFS', 'Flight', 'Hotel', 'Transport', 'Holiday', 'Other'] as s}
                   <Button 
@@ -988,14 +1148,39 @@
                 {/each}
               </div>
 
-              <div class="relative w-full md:w-64">
-                <Search class="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <Input 
-                  type="text" 
-                  placeholder="Search App # or Client..." 
-                  class="h-8 text-xs pl-8 bg-background" 
-                  bind:value={searchTerm} 
-                />
+              <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full lg:w-auto">
+                <div class="flex items-center gap-1.5 w-full sm:w-64 relative z-30">
+                  <div class="flex-1 min-w-0">
+                    <HeadSelect
+                      id="profitHeadFilterSelect"
+                      placeholder="-- All Heads --"
+                      heads={mergedHeadOptions}
+                      bind:value={selectedHeadOptionId}
+                      loading={loadingHeads}
+                    />
+                  </div>
+                  {#if selectedHeadOptionId !== 0}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      class="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+                      title="Clear head filter"
+                      onclick={() => selectedHeadOptionId = 0}
+                    >
+                      <X class="h-3.5 w-3.5" />
+                    </Button>
+                  {/if}
+                </div>
+
+                <div class="relative w-full sm:w-56">
+                  <Search class="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                  <Input 
+                    type="text" 
+                    placeholder="Search App # or Client..." 
+                    class="h-9 text-xs pl-8 bg-background" 
+                    bind:value={searchTerm} 
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -1003,7 +1188,7 @@
 
         <CardContent class="space-y-6 pt-6">
           <!-- KPI Metric Chips for the filtered period -->
-          <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="grid grid-cols-2 {isLastThreeMonths ? 'sm:grid-cols-3' : 'sm:grid-cols-4'} gap-3">
             <div class="p-3 bg-muted/20 border border-border rounded-xl space-y-1">
               <span class="text-[10px] font-semibold uppercase text-muted-foreground">Applications</span>
               <p class="text-base font-bold font-mono text-foreground">
@@ -1011,12 +1196,14 @@
               </p>
             </div>
 
-            <div class="p-3 bg-muted/20 border border-border rounded-xl space-y-1">
-              <span class="text-[10px] font-semibold uppercase text-muted-foreground">Total Sales</span>
-              <p class="text-base font-bold font-mono text-foreground">
-                <MoneyDisplay amount={filteredSummary.totalSales} />
-              </p>
-            </div>
+            {#if !isLastThreeMonths}
+              <div class="p-3 bg-muted/20 border border-border rounded-xl space-y-1">
+                <span class="text-[10px] font-semibold uppercase text-muted-foreground">Total Sales</span>
+                <p class="text-base font-bold font-mono text-foreground">
+                  <MoneyDisplay amount={filteredSummary.totalSales} />
+                </p>
+              </div>
+            {/if}
 
             <div class="p-3 bg-muted/20 border border-border rounded-xl space-y-1">
               <span class="text-[10px] font-semibold uppercase text-muted-foreground">Supplier Cost</span>
@@ -1038,7 +1225,7 @@
             <div class="space-y-2">
               <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
                 <TrendingUp class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Service Aggregates ({dateRange.label})</span>
+                <span>Service Aggregates ({dateRange.label}{selectedHeadLabel ? ` · ${selectedHeadLabel}` : ''})</span>
               </h4>
 
               <div class="border border-border rounded-lg overflow-x-auto">
@@ -1047,7 +1234,9 @@
                     <tr>
                       <th class="py-2.5 px-3 text-left">Service</th>
                       <th class="py-2.5 px-3 text-center">Applications</th>
-                      <th class="py-2.5 px-3 text-right">Sales</th>
+                      {#if !isLastThreeMonths}
+                        <th class="py-2.5 px-3 text-right">Sales</th>
+                      {/if}
                       <th class="py-2.5 px-3 text-right">Cost</th>
                       <th class="py-2.5 px-3 text-right">Finalized Profit</th>
                     </tr>
@@ -1063,14 +1252,79 @@
                         <td class="py-2.5 px-3 text-center font-mono text-muted-foreground">
                           {b.bookingCount} <span class="text-[10px] text-muted-foreground/70">({b.finalizedCount} settled)</span>
                         </td>
-                        <td class="py-2.5 px-3 text-right font-mono text-muted-foreground">
-                          <MoneyDisplay amount={b.payableAmount} />
-                        </td>
+                        {#if !isLastThreeMonths}
+                          <td class="py-2.5 px-3 text-right font-mono text-muted-foreground">
+                            <MoneyDisplay amount={b.payableAmount} />
+                          </td>
+                        {/if}
                         <td class="py-2.5 px-3 text-right font-mono text-muted-foreground">
                           <MoneyDisplay amount={b.supplierCost} />
                         </td>
                         <td class="py-2.5 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
                           <MoneyDisplay amount={b.profitAmount} />
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          {/if}
+
+          <!-- Head-wise Profit Summary Table -->
+          {#if filteredSummary.headBreakdown.length > 0 && selectedHeadOptionId === 0}
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <h4 class="text-xs font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+                  <Users class="h-3.5 w-3.5 text-primary" />
+                  <span>Head-wise Profit Summary ({dateRange.label})</span>
+                </h4>
+                <span class="text-[11px] text-muted-foreground">Click a head row to filter</span>
+              </div>
+
+              <div class="border border-border rounded-lg overflow-x-auto">
+                <table class="w-full text-xs">
+                  <thead class="bg-muted/40 border-b border-border text-muted-foreground font-semibold">
+                    <tr>
+                      <th class="py-2.5 px-3 text-left">Head / Client</th>
+                      <th class="py-2.5 px-3 text-center">Type</th>
+                      <th class="py-2.5 px-3 text-center">Applications</th>
+                      {#if !isLastThreeMonths}
+                        <th class="py-2.5 px-3 text-right">Sales</th>
+                      {/if}
+                      <th class="py-2.5 px-3 text-right">Cost</th>
+                      <th class="py-2.5 px-3 text-right">Finalized Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-border">
+                    {#each filteredSummary.headBreakdown as hb (hb.headKey)}
+                      <tr
+                        class="hover:bg-muted/20 transition-colors {hb.optionId !== 0 ? 'cursor-pointer' : ''}"
+                        onclick={() => {
+                          if (hb.optionId !== 0) selectedHeadOptionId = hb.optionId;
+                        }}
+                      >
+                        <td class="py-2.5 px-3 font-medium text-foreground">
+                          {hb.headName}
+                        </td>
+                        <td class="py-2.5 px-3 text-center">
+                          <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold border {hb.headType === 'Agent' ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 border-indigo-200 dark:border-indigo-800' : hb.headType === 'Customer' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800' : 'bg-muted text-muted-foreground border-border'}">
+                            {hb.headType}
+                          </span>
+                        </td>
+                        <td class="py-2.5 px-3 text-center font-mono text-muted-foreground">
+                          {hb.bookingCount} <span class="text-[10px] text-muted-foreground/70">({hb.finalizedCount} settled)</span>
+                        </td>
+                        {#if !isLastThreeMonths}
+                          <td class="py-2.5 px-3 text-right font-mono text-muted-foreground">
+                            <MoneyDisplay amount={hb.payableAmount} />
+                          </td>
+                        {/if}
+                        <td class="py-2.5 px-3 text-right font-mono text-muted-foreground">
+                          <MoneyDisplay amount={hb.supplierCost} />
+                        </td>
+                        <td class="py-2.5 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                          <MoneyDisplay amount={hb.profitAmount} />
                         </td>
                       </tr>
                     {/each}
@@ -1102,7 +1356,7 @@
                 <Filter class="h-8 w-8 text-muted-foreground/40 mx-auto" />
                 <p class="text-sm font-semibold text-foreground">No applications found</p>
                 <p class="text-xs text-muted-foreground max-w-sm mx-auto">
-                  No application bookings match the selected date range ({dateRange.label}) or service filter.
+                  No application bookings match the selected date range ({dateRange.label}), service filter{selectedHeadLabel ? `, or head (${selectedHeadLabel})` : ''}.
                 </p>
               </div>
             {:else}
@@ -1114,7 +1368,9 @@
                       <th class="py-3 px-3.5">Service</th>
                       <th class="py-3 px-3.5">Client / Details</th>
                       <th class="py-3 px-3.5">Date</th>
-                      <th class="py-3 px-3.5 text-right">Selling Price</th>
+                      {#if !isLastThreeMonths}
+                        <th class="py-3 px-3.5 text-right">Selling Price</th>
+                      {/if}
                       <th class="py-3 px-3.5 text-right">Cost</th>
                       <th class="py-3 px-3.5 text-right">Finalized Profit</th>
                       <th class="py-3 px-3.5 text-center">Status</th>
@@ -1153,9 +1409,11 @@
                           {/if}
                         </td>
 
-                        <td class="py-3 px-3.5 text-right font-mono font-semibold text-foreground">
-                          <MoneyDisplay amount={app.payableAmount} />
-                        </td>
+                        {#if !isLastThreeMonths}
+                          <td class="py-3 px-3.5 text-right font-mono font-semibold text-foreground">
+                            <MoneyDisplay amount={app.payableAmount} />
+                          </td>
+                        {/if}
 
                         <td class="py-3 px-3.5 text-right font-mono text-muted-foreground">
                           <MoneyDisplay amount={app.supplierCost} />

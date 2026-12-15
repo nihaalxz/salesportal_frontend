@@ -63,6 +63,10 @@ export interface ApplicationProfitItem {
   bookingId?: number;
   documentNumber: string;
   serviceType: 'Visa' | 'Flight' | 'Hotel' | 'VFS' | 'Transport' | 'Holiday' | 'Other';
+  headId?: number | null;
+  agentId?: number | null;
+  headKey?: string | null;
+  headName?: string | null;
   clientName: string;
   payableAmount: number;
   supplierCost: number;
@@ -238,12 +242,21 @@ export async function fetchSalesmanApplicationProfitList(): Promise<ApplicationP
         ? (Number(profitRec.accountsApprovedTotal ?? profitRec.finalSupplierCost) || 0)
         : (profitRec ? (Number(profitRec.finalSupplierCost) || 0) : 0);
 
+      const headId = Number(booking.headId ?? profitRec?.headId) || null;
+      const agentId = Number(booking.agentId ?? profitRec?.agentId) || null;
+      const headKey = headId ? `customer:${headId}` : (agentId ? `agent:${agentId}` : null);
+      const headName = (booking.headName || profitRec?.headName || '').toString().trim() || null;
+
       combined.push({
         id: bookingId || Number(profitRec?.id) || 0,
         bookingId,
         documentNumber: docNo,
         serviceType,
-        clientName: (booking.headName || fallbackClientName || profitRec?.clientName || docNo).toString().trim(),
+        headId,
+        agentId,
+        headKey,
+        headName,
+        clientName: (headName || fallbackClientName || profitRec?.clientName || docNo).toString().trim(),
         payableAmount: Number(booking.payableAmount) || 0,
         supplierCost,
         profitAmount: finalizedProfit,
@@ -289,13 +302,21 @@ export async function fetchSalesmanApplicationProfitList(): Promise<ApplicationP
       const serviceType = normalizeServiceType(r.bookingType);
       const bookingId = Number(r.bookingId) || 0;
       const costSource = r.profitType === 'Rejection' ? 'Rejection' : 'Approved';
+      const headId = Number(r.headId) || null;
+      const agentId = Number(r.agentId) || null;
+      const headKey = headId ? `customer:${headId}` : (agentId ? `agent:${agentId}` : null);
+      const headName = (r.headName || '').toString().trim() || null;
 
       combined.push({
         id: recId,
         bookingId,
         documentNumber: r.documentNumber || `${serviceType}-${bookingId}`,
         serviceType,
-        clientName: r.clientName || r.documentNumber || `${serviceType} #${bookingId}`,
+        headId,
+        agentId,
+        headKey,
+        headName,
+        clientName: headName || r.clientName || r.documentNumber || `${serviceType} #${bookingId}`,
         payableAmount: Number(r.payableAmount) || 0,
         supplierCost: Number(r.accountsApprovedTotal ?? r.finalSupplierCost) || 0,
         profitAmount: Number(r.profitAmount) || 0,
