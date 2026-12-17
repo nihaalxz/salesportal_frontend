@@ -253,6 +253,7 @@
     'sales_refund': { label: 'Sales Return', color: 'bg-rose-100 dark:bg-rose-900/40 text-rose-900 dark:text-rose-200 border border-rose-300/60 dark:border-rose-700/40' },
     'journal_reversal': { label: 'Journal Reversal', color: 'bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700/40' },
     'journal_entry': { label: 'Journal Entry', color: 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-200 border border-slate-300/60 dark:border-slate-700/40' },
+    'visa_application_payable_adjustment': { label: 'Payable Adjustment', color: 'bg-amber-100 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200 border border-amber-300/60 dark:border-amber-700/40' },
     'Other': { label: 'Other Service', color: 'bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-200 border border-gray-300/60 dark:border-gray-700/40' },
     'other_service': { label: 'Other Service', color: 'bg-gray-100 dark:bg-gray-800 text-gray-900 dark:text-gray-200 border border-gray-300/60 dark:border-gray-700/40' }
   };
@@ -271,6 +272,9 @@
     const lowerType = rawType.toLowerCase();
     if (SERVICE_TYPE_MAP[lowerType]) {
       return SERVICE_TYPE_MAP[lowerType];
+    }
+    if (lowerType.endsWith('_payable_adjustment')) {
+      return SERVICE_TYPE_MAP['visa_application_payable_adjustment'];
     }
     const formatted = rawType.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
     return { label: formatted || 'Unknown Service', color: 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-200 border border-slate-300/60 dark:border-slate-700/40' };
@@ -350,7 +354,7 @@
     if (type === 'hotel' || type === 'hotels' || type === 'hotel_booking' || desc.includes('hotel')) {
       return `/bookings/hotels/${targetId}`;
     }
-    if (type === 'visa' || type === 'visas' || type === 'visa_application' || desc.includes('visa')) {
+    if (type === 'visa' || type === 'visas' || type === 'visa_application' || type === 'visa_application_payable_adjustment' || desc.includes('visa')) {
       return `/bookings/visas/${targetId}`;
     }
     if (type === 'vfs' || type === 'vfs_appointment' || desc.includes('vfs')) {

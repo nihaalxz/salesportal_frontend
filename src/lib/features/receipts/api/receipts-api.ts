@@ -10,6 +10,8 @@ export interface ReceiptsQueryParams {
   page?: number;
   pageSize?: number;
   searchTerm?: string;
+  headId?: number;
+  agentId?: number;
 }
 
 /**

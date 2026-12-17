@@ -26,7 +26,8 @@
   let headsList = $state<any[]>([]);
   let searchingHeads = $state(false);
 
-  let amount = $state<number>(0);
+  let amountInput = $state('');
+  const amount = $derived(parseFloat(amountInput) || 0);
   let paymentMode = $state('cash'); // cash, online
   let narration = $state('');
   let paymentProof = $state<string | null>(null);
@@ -199,9 +200,9 @@
                 type="number"
                 step="0.001"
                 min="0.001"
+                placeholder="Enter amount"
                 class="pl-11 font-mono text-base font-bold"
-                value={amount}
-                oninput={(e) => amount = Number(e.currentTarget.value) || 0}
+                bind:value={amountInput}
                 required
               />
             </div>

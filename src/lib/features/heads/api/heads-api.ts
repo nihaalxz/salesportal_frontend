@@ -174,3 +174,28 @@ export async function lookupHeads(
     signal
   });
 }
+
+/**
+ * Fetches combined Customer Heads (positive ids) and Agent Partners (negative ids)
+ * for HeadSelect filter dropdowns across pages.
+ */
+export async function lookupCombinedHeadOptions(signal?: AbortSignal): Promise<any[]> {
+  const [customers, agents] = await Promise.all([
+    lookupHeads('', 1000, 'customer', signal).catch(() => []),
+    lookupHeads('', 1000, 'agent', signal).catch(() => [])
+  ]);
+  const customerItems = (customers || []).map((c: any) => ({
+    ...c,
+    firstName: c.firstName || '',
+    lastName: c.lastName || '',
+    type: 'customer'
+  }));
+  const agentItems = (agents || []).map((a: any) => ({
+    ...a,
+    id: a.id > 0 ? -a.id : a.id,
+    firstName: a.firstName || a.companyName || 'Agent',
+    lastName: [a.lastName, 'Agent'].filter(Boolean).join(' · '),
+    type: 'agent'
+  }));
+  return [...customerItems, ...agentItems];
+}

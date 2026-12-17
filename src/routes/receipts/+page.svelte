@@ -1,9 +1,13 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import HeadSelect from '$lib/components/HeadSelect.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
+  import StatusBadge from '$lib/components/StatusBadge.svelte';
   import { getReceipts } from '$lib/features/receipts/api/receipts-api';
+  import { lookupCombinedHeadOptions } from '$lib/features/heads/api/heads-api';
   import { formatDateOnly, formatDateTime } from '$lib/formatters/date';
   import { Card, CardContent } from '$lib/components/ui/card';
   import { Button } from '$lib/components/ui/button';
@@ -20,19 +24,39 @@
     Plus,
     CheckCircle,
     Eye,
-    AlertCircle
+    AlertCircle,
+    X
   } from 'lucide-svelte';
 
   let loading = $state(true);
   let error = $state<any>(null);
   let receiptsData = $state<any>(null);
   let searchInput = $state('');
+  let headOptions = $state<any[]>([]);
+  let loadingHeads = $state(false);
 
   let abortController: AbortController | null = null;
   let searchDebounceTimer: any;
 
   const pageNum = $derived(parseInt($page.url.searchParams.get('page') || '1', 10));
   const pageSizeNum = $derived(parseInt($page.url.searchParams.get('pageSize') || '10', 10));
+  const headIdParam = $derived(Number($page.url.searchParams.get('headId') || '0'));
+  const agentIdParam = $derived(Number($page.url.searchParams.get('agentId') || '0'));
+  const selectedHeadOptionId = $derived(
+    headIdParam > 0 ? headIdParam : agentIdParam > 0 ? -agentIdParam : 0
+  );
+  const hasActiveFilters = $derived(
+    Boolean(searchInput.trim() || headIdParam > 0 || agentIdParam > 0)
+  );
+
+  onMount(async () => {
+    loadingHeads = true;
+    try {
+      headOptions = await lookupCombinedHeadOptions();
+    } finally {
+      loadingHeads = false;
+    }
+  });
 
   async function fetchReceipts(urlSearchParams: URLSearchParams) {
     if (abortController) {
@@ -46,11 +70,16 @@
     const page = parseInt(urlSearchParams.get('page') || '1', 10);
     const pageSize = parseInt(urlSearchParams.get('pageSize') || '10', 10);
     const searchTerm = urlSearchParams.get('searchTerm') || undefined;
+    const headId = Number(urlSearchParams.get('headId') || '0') || undefined;
+    const agentId = Number(urlSearchParams.get('agentId') || '0') || undefined;
 
     searchInput = searchTerm || '';
 
     try {
-      receiptsData = await getReceipts({ page, pageSize, searchTerm }, abortController.signal);
+      receiptsData = await getReceipts(
+        { page, pageSize, searchTerm, headId, agentId },
+        abortController.signal
+      );
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         error = err;
@@ -60,6 +89,25 @@
         loading = false;
       }
     }
+  }
+
+  function handleHeadFilterChange(optionId: number) {
+    const currentParams = new URLSearchParams($page.url.searchParams);
+    currentParams.delete('headId');
+    currentParams.delete('agentId');
+    if (optionId > 0) {
+      currentParams.set('headId', String(optionId));
+    } else if (optionId < 0) {
+      currentParams.set('agentId', String(Math.abs(optionId)));
+    }
+    currentParams.set('page', '1');
+    goto(`?${currentParams.toString()}`, { keepFocus: true });
+  }
+
+  function clearAllFilters() {
+    searchInput = '';
+    clearTimeout(searchDebounceTimer);
+    goto('/receipts', { keepFocus: true });
   }
 
   function handleSearchInput(e: Event) {
@@ -110,16 +158,42 @@
 </PageHeader>
 
 <div class="space-y-6">
-  <!-- Search -->
-  <div class="flex flex-col sm:flex-row gap-4 items-center justify-between">
-    <div class="relative w-full sm:max-w-md">
-      <Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
-      <Input
-        value={searchInput}
-        oninput={handleSearchInput}
-        placeholder="Search by Document Ref, receipts or customer heads..."
-        class="pl-9 h-10"
-      />
+  <!-- Search & Head Filter -->
+  <div class="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full">
+      <div class="relative w-full sm:max-w-sm">
+        <Search class="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+        <Input
+          value={searchInput}
+          oninput={handleSearchInput}
+          placeholder="Search by Document Ref, receipts or customer heads..."
+          class="pl-9 h-10"
+        />
+      </div>
+
+      <div class="w-full sm:w-72">
+        <HeadSelect
+          id="receiptsHeadFilter"
+          value={selectedHeadOptionId}
+          heads={headOptions}
+          loading={loadingHeads}
+          placeholder="All Heads & Agents"
+          onchange={(id) => handleHeadFilterChange(id)}
+        />
+      </div>
+
+      {#if hasActiveFilters}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onclick={clearAllFilters}
+          class="h-10 gap-1.5 text-muted-foreground hover:text-foreground shrink-0 self-start sm:self-auto"
+        >
+          <X class="h-4 w-4" />
+          <span>Clear Filters</span>
+        </Button>
+      {/if}
     </div>
   </div>
 
@@ -149,13 +223,18 @@
         <CreditCard class="h-12 w-12 text-muted-foreground/50 mb-4" />
         <h3 class="text-lg font-semibold text-foreground">No receipts found</h3>
         <p class="text-sm text-muted-foreground mt-1 max-w-sm">
-          {#if searchInput}
-            No payment receipts match your search terms.
+          {#if hasActiveFilters}
+            No payment receipts match your active search or head filter.
           {:else}
             You have no payment receipts logged in the system. Create a new receipt to record a payment.
           {/if}
         </p>
-        {#if !searchInput}
+        {#if hasActiveFilters}
+          <Button onclick={clearAllFilters} variant="outline" class="mt-4 gap-1.5" size="sm">
+            <X class="h-4 w-4" />
+            <span>Clear Filters</span>
+          </Button>
+        {:else}
           <Button onclick={() => goto('/receipts/new')} class="mt-4 gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground" size="sm">
             <Plus class="h-4 w-4" />
             <span>New Receipt</span>
@@ -175,6 +254,7 @@
               <th class="px-6 py-4">Customer Head</th>
               <th class="px-6 py-4 text-right">Amount</th>
               <th class="px-6 py-4">Method</th>
+              <th class="px-6 py-4">Status</th>
               <th class="px-6 py-4 text-right">Actions</th>
             </tr>
           </thead>
@@ -198,6 +278,9 @@
                   <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-muted text-foreground border border-border capitalize">
                     {r.paymentMode}
                   </span>
+                </td>
+                <td class="px-6 py-4">
+                  <StatusBadge status={r.status} />
                 </td>
                 <td class="px-6 py-4 text-right">
                   <div class="flex justify-end gap-1.5">

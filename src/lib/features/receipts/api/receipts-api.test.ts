@@ -21,11 +21,11 @@ describe('Receipts API Module', () => {
       json: async () => ({ items: [], totalCount: 0 })
     } as Response);
 
-    await getReceipts({ page: 1, searchTerm: 'INV1023' });
+    await getReceipts({ page: 1, searchTerm: 'INV1023', headId: 12 });
 
     expect(globalFetchMock).toHaveBeenCalledOnce();
     const calledUrl = globalFetchMock.mock.calls[0][0] as string;
-    expect(calledUrl).toContain('/api/sales/receipts?page=1&searchTerm=INV1023');
+    expect(calledUrl).toContain('/api/sales/receipts?page=1&searchTerm=INV1023&headId=12');
   });
 
   it('should format getReceiptById path correctly', async () => {

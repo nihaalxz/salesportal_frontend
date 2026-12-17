@@ -53,6 +53,9 @@
       case 'operator_work_complete':
       case 'operator work complete':
         return { variant: 'warning' as const, label: 'Operator Work Complete' };
+      case 'govt_portal_processing':
+      case 'govt portal processing':
+        return { variant: 'warning' as const, label: 'Govt Portal Processing' };
       case 'reject_pending':
       case 'reject pending':
         return { variant: 'warning' as const, label: 'Reject Pending' };

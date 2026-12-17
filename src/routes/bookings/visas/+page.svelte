@@ -198,6 +198,7 @@
             <option value="document_update_requested">Document Update Requested</option>
             <option value="under review">Under Review</option>
             <option value="operator work complete">Operator Work Complete</option>
+            <option value="govt portal processing">Govt Portal Processing</option>
             <option value="approved">Approved</option>
             <option value="completed">Completed</option>
             <option value="rejected">Rejected</option>
