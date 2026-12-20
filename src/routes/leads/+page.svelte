@@ -49,11 +49,19 @@
   let error = $state<any>(null);
   let leadsData = $state<{ items: LeadSummary[]; page: number; pageSize: number; totalCount: number; totalPages: number } | null>(null);
   let searchInput = $state('');
+  let lastSyncedSearchTerm = '';
   let viewMode = $state<'table' | 'board'>('table');
   let banner = $state('');
 
   let abortController: AbortController | null = null;
   let searchDebounceTimer: any;
+  let hasPendingSearchDebounce = false;
+
+  $effect(() => {
+    return () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    };
+  });
 
   // URL state derivation
   const pageNum = $derived(parseInt($page.url.searchParams.get('page') || '1', 10));
@@ -143,7 +151,13 @@
     const rf = urlSearchParams.get('reminderFilter') || undefined;
     const sortBy = urlSearchParams.get('sortBy') || 'createdAt';
 
-    searchInput = searchTerm || '';
+    const urlTerm = searchTerm || '';
+    if (urlTerm !== lastSyncedSearchTerm) {
+      lastSyncedSearchTerm = urlTerm;
+      if (!hasPendingSearchDebounce) {
+        searchInput = urlTerm;
+      }
+    }
 
     try {
       leadsData = await getLeads(
@@ -181,22 +195,28 @@
       }
     }
     if (resetPage) currentParams.set('page', '1');
-    goto(`?${currentParams.toString()}`, { replaceState: true, keepFocus: true });
+    goto(`?${currentParams.toString()}`, { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   function handleSearchInput(e: Event) {
     const value = (e.target as HTMLInputElement).value;
     searchInput = value;
+    hasPendingSearchDebounce = true;
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
-      updateUrlParams({ searchTerm: value.trim() || null });
+      hasPendingSearchDebounce = false;
+      const trimmed = value.trim();
+      lastSyncedSearchTerm = trimmed;
+      updateUrlParams({ searchTerm: trimmed || null });
     }, 300);
   }
 
   function resetAllFilters() {
     searchInput = '';
+    hasPendingSearchDebounce = false;
+    lastSyncedSearchTerm = '';
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-    goto('/leads', { replaceState: true, keepFocus: true });
+    goto('/leads', { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   function openCreateDialog() {
@@ -518,7 +538,7 @@
             {#if searchInput}
               <button
                 type="button"
-                onclick={() => { searchInput = ''; updateUrlParams({ searchTerm: null }); }}
+                onclick={() => { searchInput = ''; hasPendingSearchDebounce = false; lastSyncedSearchTerm = ''; if (searchDebounceTimer) clearTimeout(searchDebounceTimer); updateUrlParams({ searchTerm: null }); }}
                 class="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
                 aria-label="Clear search"
               >
@@ -611,7 +631,7 @@
       </Alert.Description>
     </Alert.Root>
 
-  {:else if loading}
+  {:else if loading && !leadsData}
     <Card class="overflow-hidden border border-border">
       <div class="space-y-4 p-6">
         <Skeleton class="h-10 w-full" />

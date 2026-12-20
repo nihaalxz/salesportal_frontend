@@ -30,22 +30,42 @@
   let searchTerm = $derived(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
 
   let searchInput = $state(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
+  let lastSyncedSearchTerm = page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '';
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasPendingSearchDebounce = false;
 
   $effect(() => {
-    searchInput = searchTerm;
+    const urlTerm = searchTerm;
+    if (urlTerm !== lastSyncedSearchTerm) {
+      lastSyncedSearchTerm = urlTerm;
+      if (!hasPendingSearchDebounce && (typeof document === 'undefined' || document.activeElement?.id !== 'searchInput')) {
+        searchInput = urlTerm;
+      }
+    }
+  });
+
+  $effect(() => {
+    return () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    };
   });
 
   function handleSearchInput(e: Event & { currentTarget: HTMLInputElement }) {
     searchInput = e.currentTarget.value;
+    hasPendingSearchDebounce = true;
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
-      updateFilters({ searchTerm: searchInput.trim() || null, search: searchInput.trim() || null });
+      hasPendingSearchDebounce = false;
+      const trimmed = searchInput.trim();
+      lastSyncedSearchTerm = trimmed;
+      updateFilters({ searchTerm: trimmed || null, search: trimmed || null });
     }, 300);
   }
 
   function clearSearch() {
     searchInput = '';
+    hasPendingSearchDebounce = false;
+    lastSyncedSearchTerm = '';
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     updateFilters({ searchTerm: null, search: null });
   }
@@ -115,7 +135,7 @@
     if (!('page' in newParams)) {
       url.searchParams.set('page', '1');
     }
-    goto(url.toString(), { keepFocus: true, noScroll: true });
+    goto(url.toString(), { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   function handleRowClick(id: number | undefined) {
@@ -225,7 +245,7 @@
     </Button>
   </div>
 
-{:else if loading}
+{:else if loading && !data}
   <div class="space-y-4">
     <Skeleton class="h-10 w-full" />
     <Skeleton class="h-12 w-full" />
@@ -235,7 +255,7 @@
 
 {:else if data}
   {#if data.items.length === 0}
-    <div class="border border-dashed border-border rounded-lg p-12 text-center flex flex-col items-center justify-center gap-3">
+    <div class="border border-dashed border-border rounded-lg p-12 text-center flex flex-col items-center justify-center gap-3 {loading ? 'opacity-60 pointer-events-none transition-opacity' : ''}">
       <FileText class="h-10 w-10 text-muted-foreground/30" />
       <div>
         <p class="text-sm font-semibold text-muted-foreground">No visa applications recorded</p>
@@ -246,7 +266,7 @@
       </Button>
     </div>
   {:else}
-    <div class="border border-border rounded-lg overflow-hidden bg-card">
+    <div class="border border-border rounded-lg overflow-hidden bg-card {loading ? 'opacity-60 pointer-events-none transition-opacity' : ''}">
       <div class="overflow-x-auto">
         <table class="w-full text-sm text-left border-collapse">
           <thead>

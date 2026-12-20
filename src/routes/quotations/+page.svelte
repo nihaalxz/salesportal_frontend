@@ -38,22 +38,42 @@
   let statusFilter = $derived(page.url.searchParams.get('status') || '');
 
   let searchInput = $state(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
+  let lastSyncedSearchTerm = page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '';
   let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasPendingSearchDebounce = false;
 
   $effect(() => {
-    searchInput = searchTerm;
+    const urlTerm = searchTerm;
+    if (urlTerm !== lastSyncedSearchTerm) {
+      lastSyncedSearchTerm = urlTerm;
+      if (!hasPendingSearchDebounce && (typeof document === 'undefined' || document.activeElement?.id !== 'searchInput')) {
+        searchInput = urlTerm;
+      }
+    }
+  });
+
+  $effect(() => {
+    return () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    };
   });
 
   function handleSearchInput(e: Event & { currentTarget: HTMLInputElement }) {
     searchInput = e.currentTarget.value;
+    hasPendingSearchDebounce = true;
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
-      updateFilters({ searchTerm: searchInput.trim() || null, search: searchInput.trim() || null });
+      hasPendingSearchDebounce = false;
+      const trimmed = searchInput.trim();
+      lastSyncedSearchTerm = trimmed;
+      updateFilters({ searchTerm: trimmed || null, search: trimmed || null });
     }, 300);
   }
 
   function clearSearch() {
     searchInput = '';
+    hasPendingSearchDebounce = false;
+    lastSyncedSearchTerm = '';
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     updateFilters({ searchTerm: null, search: null });
   }
@@ -99,10 +119,6 @@
     }
   }
 
-  onMount(() => {
-    loadData();
-  });
-
   // Reload when query params change
   $effect(() => {
     loadData();
@@ -125,7 +141,7 @@
     if (!('page' in newParams)) {
       params.set('page', '1');
     }
-    goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
+    goto(`?${params.toString()}`, { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   async function handleDownloadPdf(item: QuotationSummary, e: MouseEvent) {
@@ -247,7 +263,7 @@
           </tr>
         </thead>
         <tbody class="divide-y divide-border">
-          {#if loading}
+          {#if loading && !data}
             {#each Array(5) as _}
               <tr class="animate-pulse">
                 <td class="py-3.5 px-4"><Skeleton class="h-4 w-24" /></td>

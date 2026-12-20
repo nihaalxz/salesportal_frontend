@@ -37,8 +37,11 @@
     onchange
   }: Props = $props();
 
+  const VISIBLE_LIMIT = 60;
+
   let isOpen = $state(false);
   let searchQuery = $state('');
+  let showAll = $state(false);
   let containerRef = $state<HTMLDivElement | null>(null);
   let searchInputRef = $state<HTMLInputElement | null>(null);
 
@@ -50,16 +53,38 @@
     heads.find(h => Number(h.id) === Number(value)) || null
   );
 
-  const filteredHeads = $derived(
-    heads.filter(h => {
-      const q = searchQuery.toLowerCase().trim();
-      if (!q) return true;
-      const tokens = q.split(/\s+/).filter(Boolean);
-      const fullName = `${h.firstName || ''} ${h.lastName || ''}`.toLowerCase();
-      const mobile = (h.mobileNo || '').toLowerCase();
-      const company = (h.companyName || '').toLowerCase();
-      return tokens.every(tok => fullName.includes(tok) || mobile.includes(tok) || company.includes(tok));
-    })
+  const indexedHeads = $derived.by(() =>
+    heads.map((h) => ({
+      head: h,
+      searchText: `${h.firstName || ''} ${h.lastName || ''} ${h.mobileNo || ''} ${h.companyName || ''}`.toLowerCase()
+    }))
+  );
+
+  const filteredHeads = $derived.by(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return heads;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return heads;
+
+    const results: Head[] = [];
+    for (let i = 0; i < indexedHeads.length; i++) {
+      const entry = indexedHeads[i];
+      let matched = true;
+      for (let t = 0; t < tokens.length; t++) {
+        if (!entry.searchText.includes(tokens[t])) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) results.push(entry.head);
+    }
+    return results;
+  });
+
+  const visibleHeads = $derived(
+    showAll || filteredHeads.length <= VISIBLE_LIMIT
+      ? filteredHeads
+      : filteredHeads.slice(0, VISIBLE_LIMIT)
   );
 
   function toggleDropdown(e: MouseEvent) {
@@ -67,11 +92,10 @@
     isOpen = !isOpen;
     if (isOpen) {
       searchQuery = '';
-      setTimeout(() => {
-        if (searchInputRef) {
-          searchInputRef.focus();
-        }
-      }, 50);
+      showAll = false;
+      requestAnimationFrame(() => {
+        searchInputRef?.focus();
+      });
     }
   }
 
@@ -142,7 +166,7 @@
   <!-- Dropdown Panel with Search Bar -->
   {#if isOpen}
     <div
-      class="absolute top-full left-0 right-0 z-50 mt-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-card shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150"
+      class="absolute top-full left-0 right-0 z-50 mt-1.5 rounded-xl border border-slate-300 dark:border-slate-600 bg-card shadow-2xl overflow-hidden"
     >
       <!-- Search Input Header -->
       <div class="p-2.5 sm:p-2 border-b border-slate-300 dark:border-slate-600 bg-muted/40 relative flex items-center">
@@ -184,7 +208,19 @@
             No {clientType === 'agent' ? 'agents' : 'customers'} matching "{searchQuery}"
           </div>
         {:else}
-          {#each filteredHeads as head (head.id)}
+          {#if filteredHeads.length > VISIBLE_LIMIT && !showAll}
+            <div class="sticky top-0 z-10 flex items-center justify-between gap-2 bg-muted/95 px-3 py-1.5 text-[11px] text-muted-foreground border-b border-slate-200 dark:border-slate-700">
+              <span>Showing first {VISIBLE_LIMIT} of {filteredHeads.length} matches — type to filter</span>
+              <button
+                type="button"
+                onclick={(e) => { e.stopPropagation(); showAll = true; }}
+                class="font-medium text-primary hover:underline shrink-0 cursor-pointer"
+              >
+                Show all
+              </button>
+            </div>
+          {/if}
+          {#each visibleHeads as head (head.id)}
             {@const isSelected = selectedHead?.id === head.id}
             <button
               type="button"

@@ -20,8 +20,17 @@
     class: className = ''
   }: Props = $props();
 
+  const VISIBLE_LIMIT = 60;
+
+  const indexedCountries = countries.map((c) => ({
+    country: c,
+    nameLower: c.name.toLowerCase(),
+    nationalityLower: c.nationality.toLowerCase()
+  }));
+
   let isOpen = $state(false);
   let searchQuery = $state('');
+  let showAll = $state(false);
   let containerRef = $state<HTMLDivElement | null>(null);
   let searchInputRef = $state<HTMLInputElement | null>(null);
 
@@ -30,11 +39,23 @@
     return countries.find(c => c.name.toLowerCase() === lower || c.nationality.toLowerCase() === lower);
   }
 
-  const filteredCountries = $derived(
-    countries.filter(c => 
-      c.name.toLowerCase().includes(searchQuery.toLowerCase().trim()) ||
-      c.nationality.toLowerCase().includes(searchQuery.toLowerCase().trim())
-    )
+  const filteredCountries = $derived.by(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return countries;
+    const results: Country[] = [];
+    for (let i = 0; i < indexedCountries.length; i++) {
+      const entry = indexedCountries[i];
+      if (entry.nameLower.includes(q) || entry.nationalityLower.includes(q)) {
+        results.push(entry.country);
+      }
+    }
+    return results;
+  });
+
+  const visibleCountries = $derived(
+    showAll || filteredCountries.length <= VISIBLE_LIMIT
+      ? filteredCountries
+      : filteredCountries.slice(0, VISIBLE_LIMIT)
   );
 
   function toggleDropdown(e: MouseEvent) {
@@ -42,11 +63,10 @@
     isOpen = !isOpen;
     if (isOpen) {
       searchQuery = '';
-      setTimeout(() => {
-        if (searchInputRef) {
-          searchInputRef.focus();
-        }
-      }, 50);
+      showAll = false;
+      requestAnimationFrame(() => {
+        searchInputRef?.focus();
+      });
     }
   }
 
@@ -138,7 +158,7 @@
   <!-- Dropdown Panel with Search Bar -->
   {#if isOpen}
     <div
-      class="absolute top-full left-0 right-0 z-50 mt-1 rounded-md border border-border bg-card shadow-xl overflow-hidden animate-in fade-in zoom-in duration-150"
+      class="absolute top-full left-0 right-0 z-50 mt-1 rounded-md border border-border bg-card shadow-xl overflow-hidden"
     >
       <!-- Search Input Header -->
       <div class="p-2 border-b border-border bg-muted/20 relative flex items-center">
@@ -182,7 +202,13 @@
             No country matching "{searchQuery}"
           </div>
         {:else}
-          {#each filteredCountries as c (c.name)}
+          {#if filteredCountries.length > VISIBLE_LIMIT && !showAll}
+            <div class="sticky top-0 z-10 flex items-center justify-between gap-2 bg-muted/95 px-3 py-1.5 text-[11px] text-muted-foreground border-b border-border">
+              <span>First {VISIBLE_LIMIT} of {filteredCountries.length} — type to filter</span>
+              <button type="button" onclick={(e) => { e.stopPropagation(); showAll = true; }} class="font-medium text-primary hover:underline cursor-pointer">Show all</button>
+            </div>
+          {/if}
+          {#each visibleCountries as c (c.name)}
             {@const isSelected = values.some(v => v.toLowerCase() === c.name.toLowerCase())}
             <button
               type="button"

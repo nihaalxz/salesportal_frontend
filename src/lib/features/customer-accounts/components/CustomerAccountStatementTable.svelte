@@ -81,31 +81,31 @@
   );
 
   let filteredTimeline = $derived.by(() => {
+    const q = searchQuery.toLowerCase().trim();
+    const typeLower = typeFilter === 'all' ? '' : typeFilter.toLowerCase();
+    const startMs = startDate ? new Date(startDate).setHours(0, 0, 0, 0) : null;
+    const endMs = endDate ? new Date(endDate).setHours(23, 59, 59, 999) : null;
+
+    if (!q && !typeLower && startMs === null && endMs === null) {
+      return timeline;
+    }
+
     return timeline.filter((item) => {
-      const q = searchQuery.toLowerCase().trim();
       const matchesSearch =
         !q ||
         (item.description || '').toLowerCase().includes(q) ||
         (item.referenceNumber || '').toLowerCase().includes(q) ||
-        (item.eventType && item.eventType.toLowerCase().includes(q));
+        (item.eventType ? item.eventType.toLowerCase().includes(q) : false);
 
       const matchesType =
-        typeFilter === 'all' ||
-        (item.eventType && item.eventType.toLowerCase() === typeFilter.toLowerCase());
+        !typeLower ||
+        (item.eventType ? item.eventType.toLowerCase() === typeLower : false);
 
       let matchesDate = true;
-      if (startDate || endDate) {
-        const itemDate = new Date(item.transactionDate);
-        if (startDate) {
-          const s = new Date(startDate);
-          s.setHours(0, 0, 0, 0);
-          if (itemDate < s) matchesDate = false;
-        }
-        if (endDate) {
-          const e = new Date(endDate);
-          e.setHours(23, 59, 59, 999);
-          if (itemDate > e) matchesDate = false;
-        }
+      if (startMs !== null || endMs !== null) {
+        const itemMs = new Date(item.transactionDate).getTime();
+        if (startMs !== null && itemMs < startMs) matchesDate = false;
+        if (endMs !== null && itemMs > endMs) matchesDate = false;
       }
 
       return matchesSearch && matchesType && matchesDate;

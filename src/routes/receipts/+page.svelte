@@ -32,11 +32,19 @@
   let error = $state<any>(null);
   let receiptsData = $state<any>(null);
   let searchInput = $state('');
+  let lastSyncedSearchTerm = '';
   let headOptions = $state<any[]>([]);
   let loadingHeads = $state(false);
 
   let abortController: AbortController | null = null;
   let searchDebounceTimer: any;
+  let hasPendingSearchDebounce = false;
+
+  $effect(() => {
+    return () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    };
+  });
 
   const pageNum = $derived(parseInt($page.url.searchParams.get('page') || '1', 10));
   const pageSizeNum = $derived(parseInt($page.url.searchParams.get('pageSize') || '10', 10));
@@ -73,7 +81,13 @@
     const headId = Number(urlSearchParams.get('headId') || '0') || undefined;
     const agentId = Number(urlSearchParams.get('agentId') || '0') || undefined;
 
-    searchInput = searchTerm || '';
+    const urlTerm = searchTerm || '';
+    if (urlTerm !== lastSyncedSearchTerm) {
+      lastSyncedSearchTerm = urlTerm;
+      if (!hasPendingSearchDebounce) {
+        searchInput = urlTerm;
+      }
+    }
 
     try {
       receiptsData = await getReceipts(
@@ -106,24 +120,30 @@
 
   function clearAllFilters() {
     searchInput = '';
+    hasPendingSearchDebounce = false;
+    lastSyncedSearchTerm = '';
     clearTimeout(searchDebounceTimer);
-    goto('/receipts', { keepFocus: true });
+    goto('/receipts', { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   function handleSearchInput(e: Event) {
     const value = (e.target as HTMLInputElement).value;
     searchInput = value;
+    hasPendingSearchDebounce = true;
 
     clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
+      hasPendingSearchDebounce = false;
+      const trimmed = value.trim();
+      lastSyncedSearchTerm = trimmed;
       const currentParams = new URLSearchParams($page.url.searchParams);
-      if (value.trim()) {
-        currentParams.set('searchTerm', value.trim());
+      if (trimmed) {
+        currentParams.set('searchTerm', trimmed);
       } else {
         currentParams.delete('searchTerm');
       }
       currentParams.set('page', '1');
-      goto(`?${currentParams.toString()}`, { replaceState: true, keepFocus: true });
+      goto(`?${currentParams.toString()}`, { replaceState: true, keepFocus: true, noScroll: true });
     }, 300);
   }
 
@@ -210,7 +230,7 @@
       </Alert.Description>
     </Alert.Root>
 
-  {:else if loading}
+  {:else if loading && !receiptsData}
     <div class="space-y-4">
       <Skeleton class="h-10 w-full" />
       <Skeleton class="h-10 w-full" />

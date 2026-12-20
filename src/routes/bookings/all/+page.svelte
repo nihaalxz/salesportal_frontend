@@ -60,8 +60,6 @@
     headIdParam > 0 ? headIdParam : agentIdParam > 0 ? -agentIdParam : 0
   );
 
-  let searchInput = $state(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
-  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   let createMenuOpen = $state(false);
   let headOptions = $state<any[]>([]);
   let loadingHeads = $state(false);
@@ -102,28 +100,53 @@
     }
   }
 
+  let searchInput = $state(page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '');
+  let lastSyncedSearchTerm = page.url.searchParams.get('searchTerm') || page.url.searchParams.get('search') || '';
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasPendingSearchDebounce = false;
+
   $effect(() => {
-    searchInput = searchTerm;
+    const urlTerm = searchTerm;
+    if (urlTerm !== lastSyncedSearchTerm) {
+      lastSyncedSearchTerm = urlTerm;
+      if (!hasPendingSearchDebounce && (typeof document === 'undefined' || document.activeElement?.id !== 'searchInput')) {
+        searchInput = urlTerm;
+      }
+    }
+  });
+
+  $effect(() => {
+    return () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    };
   });
 
   function handleSearchInput(e: Event & { currentTarget: HTMLInputElement }) {
     searchInput = e.currentTarget.value;
+    hasPendingSearchDebounce = true;
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     searchDebounceTimer = setTimeout(() => {
-      updateFilters({ searchTerm: searchInput.trim() || null, search: null });
+      hasPendingSearchDebounce = false;
+      const trimmed = searchInput.trim();
+      lastSyncedSearchTerm = trimmed;
+      updateFilters({ searchTerm: trimmed || null, search: null });
     }, 300);
   }
 
   function clearSearch() {
     searchInput = '';
+    hasPendingSearchDebounce = false;
+    lastSyncedSearchTerm = '';
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     updateFilters({ searchTerm: null, search: null });
   }
 
   function resetAllFilters() {
     searchInput = '';
+    hasPendingSearchDebounce = false;
+    lastSyncedSearchTerm = '';
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-    goto('/bookings/all', { keepFocus: true, noScroll: true });
+    goto('/bookings/all', { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   let loading = $state(true);
@@ -198,7 +221,7 @@
     if (!('page' in newParams)) {
       url.searchParams.set('page', '1');
     }
-    goto(url.toString(), { keepFocus: true, noScroll: true });
+    goto(url.toString(), { replaceState: true, keepFocus: true, noScroll: true });
   }
 
   function getServiceMeta(sType: string) {
@@ -402,7 +425,7 @@
       <span>Retry Fetch</span>
     </Button>
   </div>
-{:else if loading}
+{:else if loading && !data}
   <div class="space-y-4">
     <Skeleton class="h-10 w-full" />
     <Skeleton class="h-12 w-full" />

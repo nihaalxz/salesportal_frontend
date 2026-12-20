@@ -613,7 +613,7 @@
       </Alert.Description>
     </Alert.Root>
 
-  {:else if loading}
+  {:else if loading && !headsData}
     <!-- Loading Skeletons -->
     <Card>
       <CardContent class="p-0">

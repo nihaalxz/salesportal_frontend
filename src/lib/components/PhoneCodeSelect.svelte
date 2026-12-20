@@ -17,8 +17,22 @@
     class: className = ''
   }: Props = $props();
 
+  const VISIBLE_LIMIT = 60;
+
+  const indexedPhoneCountries = phoneCodeCountries.map((c) => {
+    const cleanDial = c.dialCode.startsWith('+') ? c.dialCode.slice(1) : c.dialCode;
+    return {
+      country: c,
+      nameLower: c.name.toLowerCase(),
+      nationalityLower: c.nationality.toLowerCase(),
+      dialCode: c.dialCode,
+      cleanDial
+    };
+  });
+
   let isOpen = $state(false);
   let searchQuery = $state('');
+  let showAll = $state(false);
   let containerRef = $state<HTMLDivElement | null>(null);
   let searchInputRef = $state<HTMLInputElement | null>(null);
   let currentCountry = $state<Country | null>(null);
@@ -30,20 +44,29 @@
     }
   });
 
-  const filteredCountries = $derived(
-    phoneCodeCountries.filter(c => {
-      const q = searchQuery.toLowerCase().trim();
-      if (!q) return true;
-      const cleanQ = q.startsWith('+') ? q.slice(1) : q;
-      const cleanDial = c.dialCode.startsWith('+') ? c.dialCode.slice(1) : c.dialCode;
+  const filteredCountries = $derived.by(() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return phoneCodeCountries;
+    const cleanQ = q.startsWith('+') ? q.slice(1) : q;
+    const results: Country[] = [];
+    for (let i = 0; i < indexedPhoneCountries.length; i++) {
+      const entry = indexedPhoneCountries[i];
+      if (
+        entry.nameLower.includes(q) ||
+        entry.nationalityLower.includes(q) ||
+        entry.dialCode.includes(q) ||
+        entry.cleanDial.includes(cleanQ)
+      ) {
+        results.push(entry.country);
+      }
+    }
+    return results;
+  });
 
-      return (
-        c.name.toLowerCase().includes(q) ||
-        c.nationality.toLowerCase().includes(q) ||
-        c.dialCode.includes(q) ||
-        cleanDial.includes(cleanQ)
-      );
-    })
+  const visibleCountries = $derived(
+    showAll || filteredCountries.length <= VISIBLE_LIMIT
+      ? filteredCountries
+      : filteredCountries.slice(0, VISIBLE_LIMIT)
   );
 
   function toggleDropdown(e: MouseEvent) {
@@ -51,11 +74,10 @@
     isOpen = !isOpen;
     if (isOpen) {
       searchQuery = '';
-      setTimeout(() => {
-        if (searchInputRef) {
-          searchInputRef.focus();
-        }
-      }, 50);
+      showAll = false;
+      requestAnimationFrame(() => {
+        searchInputRef?.focus();
+      });
     }
   }
 
@@ -113,7 +135,7 @@
   <!-- Dropdown Panel with Search Bar -->
   {#if isOpen}
     <div
-      class="absolute top-full left-0 z-50 mt-1 w-72 sm:w-80 rounded-md border border-border bg-card shadow-xl overflow-hidden animate-in fade-in zoom-in duration-150"
+      class="absolute top-full left-0 z-50 mt-1 w-72 sm:w-80 rounded-md border border-border bg-card shadow-xl overflow-hidden"
     >
       <!-- Search Input Header -->
       <div class="p-2 border-b border-border bg-muted/20 relative flex items-center">
@@ -143,7 +165,13 @@
             No country matching "{searchQuery}"
           </div>
         {:else}
-          {#each filteredCountries as country, i (country.name + country.dialCode)}
+          {#if filteredCountries.length > VISIBLE_LIMIT && !showAll}
+            <div class="sticky top-0 z-10 flex items-center justify-between gap-2 bg-muted/95 px-3 py-1.5 text-[11px] text-muted-foreground border-b border-border">
+              <span>First {VISIBLE_LIMIT} of {filteredCountries.length} — type to filter</span>
+              <button type="button" onclick={(e) => { e.stopPropagation(); showAll = true; }} class="font-medium text-primary hover:underline cursor-pointer">Show all</button>
+            </div>
+          {/if}
+          {#each visibleCountries as country, i (country.name + country.dialCode)}
             {@const isSelected = currentCountry?.name === country.name && currentCountry?.dialCode === country.dialCode}
             <button
               type="button"

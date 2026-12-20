@@ -87,9 +87,25 @@
   let selectedHeadOptionId = $state<number>(0);
   let headOptions = $state<any[]>([]);
   let loadingHeads = $state(false);
+  let searchInput = $state('');
   let searchTerm = $state('');
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   let currentPage = $state(1);
   const itemsPerPage = 10;
+
+  function handleProfitSearchInput(e: Event & { currentTarget: HTMLInputElement }) {
+    searchInput = e.currentTarget.value;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      searchTerm = searchInput;
+    }, 150);
+  }
+
+  $effect(() => {
+    return () => {
+      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    };
+  });
 
   // Salary Wallet & Statement state
   let salaryWallet = $state<SalesmanSalaryWalletResponse | null>(null);
@@ -554,9 +570,17 @@
     return Array.from(map.values());
   });
 
+  const headOptionByIdMap = $derived.by(() => {
+    const map = new Map<number, any>();
+    for (const opt of mergedHeadOptions) {
+      map.set(Number(opt.id), opt);
+    }
+    return map;
+  });
+
   const selectedHeadLabel = $derived.by(() => {
     if (!selectedHeadOptionId) return '';
-    const match = mergedHeadOptions.find(h => Number(h.id) === Number(selectedHeadOptionId));
+    const match = headOptionByIdMap.get(Number(selectedHeadOptionId));
     if (!match) return '';
     return `${match.firstName || ''} ${match.lastName || ''}`.trim();
   });
@@ -643,7 +667,7 @@
     const headMap = new Map<string, HeadAgg>();
     function getHeadMeta(item: ApplicationProfitItem): { key: string; optionId: number; name: string; headType: 'Customer' | 'Agent' | 'Walk-in' } {
       if (item.headId && item.headId > 0) {
-        const opt = mergedHeadOptions.find(h => Number(h.id) === item.headId);
+        const opt = headOptionByIdMap.get(item.headId);
         const optName = opt ? `${opt.firstName || ''} ${opt.lastName || ''}`.trim() : '';
         return {
           key: `customer:${item.headId}`,
@@ -653,7 +677,7 @@
         };
       }
       if (item.agentId && item.agentId > 0) {
-        const opt = mergedHeadOptions.find(h => Number(h.id) === -item.agentId!);
+        const opt = headOptionByIdMap.get(-item.agentId!);
         const optName = opt ? `${opt.firstName || ''}`.trim() : '';
         return {
           key: `agent:${item.agentId}`,
@@ -1178,7 +1202,8 @@
                     type="text" 
                     placeholder="Search App # or Client..." 
                     class="h-9 text-xs pl-8 bg-background" 
-                    bind:value={searchTerm} 
+                    value={searchInput}
+                    oninput={handleProfitSearchInput}
                   />
                 </div>
               </div>
