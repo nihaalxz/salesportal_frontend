@@ -52,6 +52,27 @@
   let summaryStats = $state<HeadSummaryStats | null>(null);
   let lastSummaryKey = '';
   let searchInputEl = $state<HTMLInputElement | null>(null);
+  let kpiCarouselEl = $state<HTMLDivElement | null>(null);
+  let activeKpiSlide = $state(0);
+
+  function handleKpiCarouselScroll() {
+    if (!kpiCarouselEl) return;
+    const firstCard = kpiCarouselEl.firstElementChild as HTMLElement | null;
+    if (!firstCard) return;
+    const step = firstCard.offsetWidth + 12; // card width + gap-3 (12px)
+    if (step > 0) {
+      activeKpiSlide = Math.min(3, Math.max(0, Math.round(kpiCarouselEl.scrollLeft / step)));
+    }
+  }
+
+  function scrollToKpiSlide(index: number) {
+    if (!kpiCarouselEl) return;
+    const firstCard = kpiCarouselEl.firstElementChild as HTMLElement | null;
+    if (!firstCard) return;
+    const step = firstCard.offsetWidth + 12;
+    kpiCarouselEl.scrollTo({ left: index * step, behavior: 'smooth' });
+    activeKpiSlide = index;
+  }
   let searchInput = $state(parseHeadsUrlParams($page.url.searchParams).searchTerm || '');
   let lastUrlSearchTerm = parseHeadsUrlParams($page.url.searchParams).searchTerm || '';
   let pendingSearchDebounce = false;
@@ -332,118 +353,126 @@
 </PageHeader>
 
 <div class="space-y-6">
-  <!-- KPI Cards Grid -->
+  <!-- KPI Cards Grid (Mobile Carousel + Desktop Grid) -->
   {#if loading && !summaryStats && !headsData}
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+    <div class="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 xl:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       {#each Array(4) as _}
-        <div class="flex flex-col justify-between gap-5 rounded-2xl border border-border/60 bg-card p-5 shadow-sm">
-          <div class="flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3.5">
-              <Skeleton class="h-11 w-11 rounded-xl" />
-              <div class="space-y-1.5">
-                <Skeleton class="h-4 w-24" />
-                <Skeleton class="h-3 w-20" />
-              </div>
+        <div class="snap-start shrink-0 w-[78%] sm:w-auto sm:shrink flex flex-col justify-between gap-2.5 rounded-2xl border border-border/60 bg-card px-4 py-3 shadow-sm">
+          <div class="flex items-center justify-between gap-2.5">
+            <div class="flex items-center gap-2.5">
+              <Skeleton class="h-9 w-9 rounded-xl" />
+              <Skeleton class="h-4 w-24" />
             </div>
             <Skeleton class="h-5 w-5 rounded-full" />
           </div>
-          <div class="flex items-end justify-between gap-3">
-            <div class="space-y-2">
-              <Skeleton class="h-7 w-28" />
-              <Skeleton class="h-3.5 w-24" />
-            </div>
-            <Skeleton class="h-[52px] w-[114px] rounded-lg" />
+          <div class="flex items-end justify-between gap-2.5">
+            <Skeleton class="h-6 w-24" />
+            <Skeleton class="h-[36px] w-[76px] rounded-lg" />
           </div>
         </div>
       {/each}
     </div>
   {:else}
-    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-      <!-- Total Heads -->
-      <KpiCard
-        id="heads-total"
-        title="Total Heads"
-        subtitle={activeTab === 'customer' ? 'Direct customers' : activeTab === 'agent' ? 'Agency partners' : 'Customers & agents'}
-        infoText="Total registered heads matching the active tab and filters."
-        tone="indigo"
-        variant="nodes"
-        compact
-        series={headWalletSample}
-        deltaText={activeTab === 'all' && summaryStats
-          ? `${summaryStats.customerCount} customers · ${summaryStats.agentCount} agents`
-          : 'Active ledger accounts'}
-        deltaDirection="up"
+    <div>
+      <div
+        bind:this={kpiCarouselEl}
+        onscroll={handleKpiCarouselScroll}
+        class="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-1 -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 xl:grid-cols-4 sm:gap-4 sm:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {#snippet icon()}
-          <Users class="h-4.5 w-4.5" />
-        {/snippet}
-        {#snippet value()}
-          <span>{totalHeadsCount.toLocaleString()}</span>
-        {/snippet}
-      </KpiCard>
+        <!-- Total Heads -->
+        <div class="snap-start shrink-0 w-[78%] sm:w-auto sm:shrink min-w-0">
+          <KpiCard
+            id="heads-total"
+            title="Total Heads"
+            infoText="Total registered heads matching the active tab and filters."
+            tone="indigo"
+            variant="nodes"
+            compact
+            series={headWalletSample}
+          >
+            {#snippet icon()}
+              <Users class="h-4 w-4" />
+            {/snippet}
+            {#snippet value()}
+              <span>{totalHeadsCount.toLocaleString()}</span>
+            {/snippet}
+          </KpiCard>
+        </div>
 
-      <!-- Credit to Collect -->
-      <KpiCard
-        id="heads-credit-collect"
-        title="Credit to Collect"
-        subtitle="Receivables due"
-        infoText="Total negative wallet balances owed by heads to Texas Travels (receivables to collect)."
-        tone="rose"
-        variant="area"
-        compact
-        series={creditSample}
-        deltaText={creditToCollect > 0 ? 'Outstanding receivables' : 'No pending receivables'}
-        deltaDirection={creditToCollect > 0 ? 'down' : 'up'}
-      >
-        {#snippet icon()}
-          <ArrowDownLeft class="h-4.5 w-4.5" />
-        {/snippet}
-        {#snippet value()}
-          <MoneyDisplay amount={creditToCollect} currency="BHD" class="font-sans! font-bold!" />
-        {/snippet}
-      </KpiCard>
+        <!-- Credit to Collect -->
+        <div class="snap-start shrink-0 w-[78%] sm:w-auto sm:shrink min-w-0">
+          <KpiCard
+            id="heads-credit-collect"
+            title="Credit to Collect"
+            infoText="Total negative wallet balances owed by heads to Texas Travels (receivables to collect)."
+            tone="rose"
+            variant="area"
+            compact
+            series={creditSample}
+          >
+            {#snippet icon()}
+              <ArrowDownLeft class="h-4 w-4" />
+            {/snippet}
+            {#snippet value()}
+              <MoneyDisplay amount={creditToCollect} currency="BHD" class="font-sans! font-bold!" />
+            {/snippet}
+          </KpiCard>
+        </div>
 
-      <!-- Advance Held -->
-      <KpiCard
-        id="heads-debit"
-        title="Advance Held"
-        subtitle="Prepaid credit held"
-        infoText="Total positive advance wallet balances held across matching heads."
-        tone="amber"
-        variant="bars"
-        compact
-        series={debitSample}
-        deltaText={debitAmount > 0 ? 'Advance credit held' : 'No prepaid balances'}
-        deltaDirection={debitAmount > 0 ? 'up' : 'neutral'}
-      >
-        {#snippet icon()}
-          <Wallet class="h-4.5 w-4.5" />
-        {/snippet}
-        {#snippet value()}
-          <MoneyDisplay amount={debitAmount} currency="BHD" class="font-sans! font-bold!" />
-        {/snippet}
-      </KpiCard>
+        <!-- Advance Held -->
+        <div class="snap-start shrink-0 w-[78%] sm:w-auto sm:shrink min-w-0">
+          <KpiCard
+            id="heads-debit"
+            title="Advance Held"
+            infoText="Total positive advance wallet balances held across matching heads."
+            tone="amber"
+            variant="bars"
+            compact
+            series={debitSample}
+          >
+            {#snippet icon()}
+              <Wallet class="h-4 w-4" />
+            {/snippet}
+            {#snippet value()}
+              <MoneyDisplay amount={debitAmount} currency="BHD" class="font-sans! font-bold!" />
+            {/snippet}
+          </KpiCard>
+        </div>
 
-      <!-- Net Amount -->
-      <KpiCard
-        id="heads-net-amount"
-        title="Net Amount"
-        subtitle="Net wallet standing"
-        infoText="Combined net balance across matching heads (Advance Held − Credit to Collect)."
-        tone={netAmount >= 0 ? 'emerald' : 'purple'}
-        variant="area"
-        compact
-        series={headWalletSample}
-        deltaText={netAmount >= 0 ? 'Net prepaid surplus' : 'Net receivable due'}
-        deltaDirection={netAmount >= 0 ? 'up' : 'down'}
-      >
-        {#snippet icon()}
-          <Scale class="h-4.5 w-4.5" />
-        {/snippet}
-        {#snippet value()}
-          <MoneyDisplay amount={netAmount} currency="BHD" class="font-sans! font-bold!" />
-        {/snippet}
-      </KpiCard>
+        <!-- Net Amount -->
+        <div class="snap-start shrink-0 w-[78%] sm:w-auto sm:shrink min-w-0">
+          <KpiCard
+            id="heads-net-amount"
+            title="Net Amount"
+            infoText="Combined net balance across matching heads (Advance Held − Credit to Collect)."
+            tone={netAmount >= 0 ? 'emerald' : 'purple'}
+            variant="area"
+            compact
+            series={headWalletSample}
+          >
+            {#snippet icon()}
+              <Scale class="h-4 w-4" />
+            {/snippet}
+            {#snippet value()}
+              <MoneyDisplay amount={netAmount} currency="BHD" class="font-sans! font-bold!" />
+            {/snippet}
+          </KpiCard>
+        </div>
+      </div>
+
+      <!-- Mobile Carousel Dots -->
+      <div class="flex items-center justify-center gap-1.5 mt-2 sm:hidden" aria-label="KPI carousel pagination">
+        {#each ['Total Heads', 'Credit to Collect', 'Advance Held', 'Net Amount'] as label, i}
+          <button
+            type="button"
+            onclick={() => scrollToKpiSlide(i)}
+            aria-label={`View ${label}`}
+            class="h-1.5 rounded-full transition-all duration-200 {activeKpiSlide === i
+              ? 'w-5 bg-primary'
+              : 'w-1.5 bg-muted-foreground/30 hover:bg-muted-foreground/50'}"
+          ></button>
+        {/each}
+      </div>
     </div>
   {/if}
 

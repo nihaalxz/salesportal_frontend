@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
@@ -16,7 +17,9 @@
     Loader2,
     Save,
     AlertCircle,
-    Receipt as ReceiptIcon
+    Receipt as ReceiptIcon,
+    Eye,
+    X
   } from 'lucide-svelte';
 
   // Form State
@@ -32,12 +35,23 @@
   let narration = $state('');
   let paymentProof = $state<string | null>(null);
   let paymentProofFile = $state<File | null>(null);
+  let paymentProofPreviewUrl = $state<string | null>(null);
+  let paymentProofInputEl = $state<HTMLInputElement | null>(null);
+
+  function revokePreviewUrl() {
+    if (paymentProofPreviewUrl) {
+      URL.revokeObjectURL(paymentProofPreviewUrl);
+      paymentProofPreviewUrl = null;
+    }
+  }
 
   function handlePaymentProofChange(e: Event) {
     const target = e.target as HTMLInputElement;
+    revokePreviewUrl();
     if (target.files && target.files[0]) {
       const file = target.files[0];
       paymentProofFile = file;
+      paymentProofPreviewUrl = URL.createObjectURL(file);
       const reader = new FileReader();
       reader.onload = (event) => {
         paymentProof = event.target?.result as string;
@@ -48,6 +62,19 @@
       paymentProof = null;
     }
   }
+
+  function clearPaymentProof() {
+    revokePreviewUrl();
+    paymentProofFile = null;
+    paymentProof = null;
+    if (paymentProofInputEl) {
+      paymentProofInputEl.value = '';
+    }
+  }
+
+  onDestroy(() => {
+    revokePreviewUrl();
+  });
 
   let submitting = $state(false);
   let submitError = $state<string | null>(null);
@@ -227,14 +254,43 @@
           <div class="space-y-1.5 pt-2 border-t border-border">
             <label for="paymentProofInput" class="text-xs font-semibold text-muted-foreground">Payment Proof (Optional)</label>
             <input
+              bind:this={paymentProofInputEl}
               id="paymentProofInput"
               type="file"
               accept=".pdf,.png,.jpg,.jpeg"
               class="w-full text-xs bg-background border border-border rounded px-3 py-1.5 text-foreground file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-primary/10 file:text-primary file:cursor-pointer"
               onchange={handlePaymentProofChange}
             />
-            {#if paymentProofFile}
-              <p class="text-[10px] text-muted-foreground font-semibold">Selected: {paymentProofFile.name}</p>
+            {#if paymentProofFile && paymentProofPreviewUrl}
+              <div class="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-1.5">
+                <span class="truncate text-[11px] font-medium text-foreground" title={paymentProofFile.name}>
+                  {paymentProofFile.name}
+                </span>
+                <div class="flex items-center gap-1 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    href={paymentProofPreviewUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="h-7 px-2 text-[11px] gap-1"
+                  >
+                    <Eye class="h-3.5 w-3.5" />
+                    <span>View Proof</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    onclick={clearPaymentProof}
+                    class="h-7 w-7 p-0 text-muted-foreground hover:text-destructive"
+                    title="Remove payment proof"
+                    aria-label="Remove payment proof"
+                  >
+                    <X class="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
             {/if}
           </div>
 

@@ -9,7 +9,7 @@
   interface Props {
     id: string;
     title: string;
-    subtitle: string;
+    subtitle?: string;
     infoText?: string;
     tone?: KpiTone;
     variant?: KpiChartVariant;
@@ -26,7 +26,7 @@
   let {
     id,
     title,
-    subtitle,
+    subtitle = '',
     infoText = '',
     tone = 'indigo',
     variant = 'area',
@@ -219,28 +219,30 @@
 
 <div
   class="group relative flex flex-col justify-between rounded-2xl border bg-card text-card-foreground shadow-xs transition-all duration-200 hover:shadow-sm {compact
-    ? 'gap-4 p-4'
+    ? 'gap-2.5 px-4 py-3'
     : 'gap-5 p-5'} {alert
     ? 'border-rose-300/70 dark:border-rose-500/30'
     : 'border-border/60 hover:border-border'}"
 >
   <!-- Top Row: Glossy Squircle Icon + Title/Subtitle + Info Icon -->
-  <div class="flex items-start justify-between gap-2.5">
-    <div class="flex items-center gap-3 min-w-0">
+  <div class="flex items-center justify-between gap-2.5">
+    <div class="flex items-center gap-2.5 min-w-0">
       <div
         class="relative flex shrink-0 items-center justify-center rounded-xl bg-gradient-to-br text-white shadow-sm ring-1 ring-inset ring-white/20 {compact
-          ? 'h-10 w-10'
+          ? 'h-9 w-9'
           : 'h-11 w-11'} {theme.badgeBg}"
       >
         {@render icon()}
       </div>
       <div class="min-w-0">
-        <h3 class="truncate text-[14.5px] font-semibold tracking-tight text-foreground leading-snug">
+        <h3 class="truncate {compact ? 'text-sm' : 'text-[14.5px]'} font-semibold tracking-tight text-foreground leading-snug">
           {title}
         </h3>
-        <p class="truncate text-xs text-muted-foreground mt-0.5">
-          {subtitle}
-        </p>
+        {#if subtitle}
+          <p class="truncate text-xs text-muted-foreground mt-0.5">
+            {subtitle}
+          </p>
+        {/if}
       </div>
     </div>
 
@@ -249,7 +251,7 @@
         type="button"
         title={infoText}
         aria-label={infoText}
-        class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground cursor-help"
+        class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-muted-foreground/60 transition-colors hover:bg-muted hover:text-foreground cursor-help"
       >
         <Info class="h-4 w-4" />
       </button>
@@ -267,28 +269,30 @@
         {@render value()}
       </div>
 
-      <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        {#if deltaText}
-          <span class="inline-flex items-center gap-1 font-medium text-muted-foreground">
-            <span>{deltaText}</span>
-            {#if deltaDirection === 'up'}
-              <ArrowUpRight class="h-3.5 w-3.5 shrink-0 {theme.arrowUp}" />
-            {:else if deltaDirection === 'down'}
-              <ArrowDownRight class="h-3.5 w-3.5 shrink-0 {theme.arrowDown}" />
-            {/if}
-          </span>
-        {/if}
+      {#if deltaText || footerAction}
+        <div class="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          {#if deltaText}
+            <span class="inline-flex items-center gap-1 font-medium text-muted-foreground">
+              <span>{deltaText}</span>
+              {#if deltaDirection === 'up'}
+                <ArrowUpRight class="h-3.5 w-3.5 shrink-0 {theme.arrowUp}" />
+              {:else if deltaDirection === 'down'}
+                <ArrowDownRight class="h-3.5 w-3.5 shrink-0 {theme.arrowDown}" />
+              {/if}
+            </span>
+          {/if}
 
-        {#if footerAction}
-          {@render footerAction()}
-        {/if}
-      </div>
+          {#if footerAction}
+            {@render footerAction()}
+          {/if}
+        </div>
+      {/if}
     </div>
 
     <!-- Mini Chart -->
     <div
       class="shrink-0 select-none overflow-visible {compact
-        ? 'h-[42px] w-[76px] sm:w-[84px]'
+        ? 'h-[36px] w-[72px] sm:w-[80px]'
         : 'h-[52px] w-[114px] sm:w-[122px]'}"
       aria-hidden="true"
     >

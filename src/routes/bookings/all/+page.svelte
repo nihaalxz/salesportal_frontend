@@ -151,11 +151,71 @@
 
   let loading = $state(true);
   let error = $state<any>(null);
-  let data = $state<{ items: UnifiedBookingSummary[]; totalCount: number; totalPages: number } | null>(null);
+  let data = $state<{
+    items: UnifiedBookingSummary[];
+    totalCount: number;
+    totalPages: number;
+    serviceCounts: Record<string, number> | null;
+  } | null>(null);
+  let fallbackServiceCounts = $state<Record<string, number> | null>(null);
+  let lastCountsFilterKey = '';
 
   let abortController: AbortController | null = null;
+  let countsAbortController: AbortController | null = null;
 
-  async function loadData() {
+  async function loadMissingServiceCounts(
+    baseParams: {
+      processingStatus?: string;
+      dealStatus?: string;
+      startDate?: string;
+      endDate?: string;
+      searchTerm?: string;
+      headId?: number;
+      agentId?: number;
+    },
+    filterKey: string,
+    activeServiceKey: string,
+    activeCount: number
+  ) {
+    if (countsAbortController) {
+      countsAbortController.abort();
+    }
+    const countsController = new AbortController();
+    countsAbortController = countsController;
+
+    const initialKey = activeServiceKey || 'all';
+    const nextCounts: Record<string, number> = { [initialKey]: activeCount };
+
+    const missingTabs = SERVICE_TABS.filter((t) => (t.key || 'all') !== initialKey);
+    try {
+      const results = await Promise.all(
+        missingTabs.map(async (tab) => {
+          const res = await getAllBookings(
+            {
+              ...baseParams,
+              page: 1,
+              pageSize: 1,
+              serviceType: tab.key || undefined
+            },
+            countsController.signal
+          );
+          return [tab.key || 'all', res.totalCount || 0] as const;
+        })
+      );
+
+      if (!countsController.signal.aborted) {
+        for (const [k, count] of results) {
+          nextCounts[k] = count;
+        }
+        fallbackServiceCounts = nextCounts;
+        lastCountsFilterKey = filterKey;
+      }
+    } catch {
+      // Ignore abort / transient count fallback errors
+    }
+  }
+
+  async function loadData(forceCounts = false) {
     if (abortController) {
       abortController.abort();
     }
@@ -165,29 +225,49 @@
     loading = true;
     error = null;
 
+    const baseParams = {
+      processingStatus: processingStatus || undefined,
+      dealStatus: dealStatus === 'all' ? undefined : dealStatus,
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      searchTerm: searchTerm || undefined,
+      headId: headIdParam > 0 ? headIdParam : undefined,
+      agentId: agentIdParam > 0 ? agentIdParam : undefined
+    };
+    const filterKey = JSON.stringify(baseParams);
+
     try {
       const response = await getAllBookings(
         {
+          ...baseParams,
           page: currentPage,
           pageSize,
-          serviceType: serviceType || undefined,
-          processingStatus: processingStatus || undefined,
-          dealStatus: dealStatus === 'all' ? undefined : dealStatus,
-          startDate: startDate || undefined,
-          endDate: endDate || undefined,
-          searchTerm: searchTerm || undefined,
-          headId: headIdParam > 0 ? headIdParam : undefined,
-          agentId: agentIdParam > 0 ? agentIdParam : undefined
+          serviceType: serviceType || undefined
         },
         controller.signal
       );
 
       if (!controller.signal.aborted) {
+        const apiCounts = response.serviceCounts ?? null;
         data = {
           items: response.items || [],
           totalCount: response.totalCount || 0,
-          totalPages: Math.max(1, response.totalPages || 1)
+          totalPages: Math.max(1, response.totalPages || 1),
+          serviceCounts: apiCounts
         };
+
+        if (apiCounts) {
+          fallbackServiceCounts = apiCounts;
+          lastCountsFilterKey = filterKey;
+        } else if (forceCounts || lastCountsFilterKey !== filterKey || !fallbackServiceCounts) {
+          loadMissingServiceCounts(baseParams, filterKey, serviceType, response.totalCount || 0);
+        } else {
+          // Keep existing counts in sync for the currently active tab
+          const activeKey = serviceType || 'all';
+          if (fallbackServiceCounts[activeKey] !== (response.totalCount || 0)) {
+            fallbackServiceCounts = { ...fallbackServiceCounts, [activeKey]: response.totalCount || 0 };
+          }
+        }
       }
     } catch (err: any) {
       if (err.name !== 'AbortError' && !controller.signal.aborted) {
@@ -205,6 +285,14 @@
     return () => {
       if (abortController) {
         abortController.abort();
+      }
+    };
+  });
+
+  $effect(() => {
+    return () => {
+      if (countsAbortController) {
+        countsAbortController.abort();
       }
     };
   });
@@ -256,7 +344,7 @@
           aria-label="Close new booking menu"
           onclick={() => (createMenuOpen = false)}
         ></button>
-        <div class="absolute right-0 mt-1.5 w-52 rounded-xl border border-border bg-card shadow-xl py-1.5 z-40">
+        <div class="absolute left-0 md:left-auto md:right-0 mt-1.5 w-52 max-w-[calc(100vw-2rem)] rounded-xl border border-border bg-card shadow-xl py-1.5 z-40">
           {#each SERVICE_TABS.slice(1) as svc}
             <a
               href={`/bookings/${svc.key}/new`}
@@ -271,7 +359,7 @@
       {/if}
     </div>
 
-    <Button onclick={loadData} variant="outline" size="sm" class="gap-1.5" disabled={loading}>
+    <Button onclick={() => loadData(true)} variant="outline" size="sm" class="gap-1.5" disabled={loading}>
       <RefreshCw class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
       <span>Reload</span>
     </Button>
@@ -279,9 +367,11 @@
 </PageHeader>
 
 <!-- Service Filter Chips -->
-<div class="flex items-center gap-1.5 flex-nowrap overflow-x-auto pb-1 mb-4">
+<div class="flex items-center gap-1.5 flex-wrap pb-1 mb-4">
   {#each SERVICE_TABS as tab}
     {@const active = serviceType === tab.key}
+    {@const countKey = tab.key || 'all'}
+    {@const tabCount = data?.serviceCounts?.[countKey] ?? fallbackServiceCounts?.[countKey] ?? (active && data ? data.totalCount : null)}
     <button
       type="button"
       onclick={() => updateFilters({ serviceType: tab.key || null })}
@@ -291,6 +381,15 @@
     >
       <tab.icon class="h-3.5 w-3.5 shrink-0" />
       <span>{tab.label}</span>
+      {#if tabCount !== null && tabCount !== undefined}
+        <span
+          class="inline-flex items-center justify-center min-w-[1.25rem] h-4.5 px-1.5 rounded-full text-[10px] font-bold tabular-nums leading-none {active
+            ? 'bg-primary-foreground/20 text-primary-foreground'
+            : 'bg-muted text-foreground/80 border border-border/60'}"
+        >
+          {tabCount.toLocaleString()}
+        </span>
+      {/if}
     </button>
   {/each}
 </div>
@@ -421,7 +520,7 @@
         {error.detail || error.message || 'An unexpected connection failure occurred.'}
       </Alert.Description>
     </Alert.Root>
-    <Button onclick={loadData} variant="default" class="w-fit">
+    <Button onclick={() => loadData(true)} variant="default" class="w-fit">
       <span>Retry Fetch</span>
     </Button>
   </div>

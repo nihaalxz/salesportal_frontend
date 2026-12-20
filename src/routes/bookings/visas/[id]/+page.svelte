@@ -5,6 +5,7 @@
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
   import { getVisaApplicationById, getVisaCountries, getVisaPackages, reuploadVisaDocuments, type VisaApplicationDetail, type VisaCountryMaster, type VisaPackageMaster, type ApplicantDocReuploadPayload } from '$lib/features/visas/api/visas-api';
+  import { getHeadById } from '$lib/features/heads/api/heads-api';
   import { getSuppliers, getBanks, type SupplierResponse, type BankResponse } from '$lib/features/receipts/api/receipts-api';
   import { Button } from '$lib/components/ui/button';
   import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '$lib/components/ui/card';
@@ -21,7 +22,8 @@
     Download,
     Eye,
     Printer,
-    RotateCcw
+    RotateCcw,
+    Mail
   } from 'lucide-svelte';
   import { getFileUrl } from '$lib/api/client';
   import { printInvoice } from '$lib/utils/print-invoice';
@@ -31,6 +33,7 @@
   let loading = $state(true);
   let error = $state<any>(null);
   let booking = $state<VisaApplicationDetail | null>(null);
+  let headEmailFallback = $state<string | null>(null);
   let suppliers = $state<SupplierResponse[]>([]);
   let banks = $state<BankResponse[]>([]);
   let visaCountries = $state<VisaCountryMaster[]>([]);
@@ -155,9 +158,29 @@
 
     loading = true;
     error = null;
+    headEmailFallback = null;
 
     try {
-      booking = await getVisaApplicationById(bookingId, abortController.signal);
+      const res = await getVisaApplicationById(bookingId, abortController.signal);
+      if (abortController.signal.aborted) return;
+      booking = res;
+
+      const apiHeadEmail = (res as any)?.headEmail?.trim();
+      if (apiHeadEmail) {
+        headEmailFallback = apiHeadEmail;
+      } else {
+        const lookupId = res.clientType === 'agent' ? res.agentId : res.headId;
+        const lookupType = res.clientType === 'agent' ? 'agent' : 'customer';
+        if (lookupId && lookupId > 0) {
+          getHeadById(lookupId, lookupType, abortController.signal)
+            .then((head) => {
+              if (!abortController?.signal.aborted && head?.email) {
+                headEmailFallback = head.email.trim();
+              }
+            })
+            .catch(() => {});
+        }
+      }
     } catch (err: any) {
       if (err.name !== 'AbortError') {
         error = err;
@@ -230,6 +253,26 @@
     if (str.length <= 3) return '***';
     return str.slice(0, -3) + '***';
   }
+
+  const applicantEmails = $derived.by(() => {
+    if (!booking?.applicants) return [];
+    return Array.from(
+      new Set(
+        booking.applicants
+          .map((a) => a.emailId?.trim())
+          .filter((v): v is string => Boolean(v))
+      )
+    );
+  });
+
+  const displayEmail = $derived.by(() => {
+    const headEmail = (booking as any)?.headEmail?.trim() || headEmailFallback?.trim() || '';
+    if (applicantEmails.length > 0 && headEmail) {
+      const combined = Array.from(new Set([...applicantEmails, headEmail]));
+      return combined.join(', ');
+    }
+    return applicantEmails.join(', ') || headEmail || '-';
+  });
 </script>
 
 <PageHeader title={booking ? `Visa Application ${booking.documentNumber}` : 'Visa Application Details'} description="Review visa package request, applicant files, and payment status.">
@@ -351,6 +394,21 @@
               <span class="font-medium text-foreground">{booking.headName || '-'}</span>
             </div>
           {/if}
+
+          <div>
+            <span class="text-xs text-muted-foreground block mb-0.5">Email</span>
+            {#if displayEmail !== '-'}
+              <a
+                href={`mailto:${displayEmail.split(',')[0].trim()}`}
+                class="inline-flex items-center gap-1.5 font-medium text-primary hover:underline break-all"
+              >
+                <Mail class="h-3.5 w-3.5 shrink-0" />
+                <span>{displayEmail}</span>
+              </a>
+            {:else}
+              <span class="font-medium text-foreground">-</span>
+            {/if}
+          </div>
 
           {#if (booking as any).assignedOperatorName}
             <div>

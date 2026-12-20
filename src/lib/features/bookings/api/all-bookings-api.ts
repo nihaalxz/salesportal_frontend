@@ -24,6 +24,7 @@ export interface UnifiedBookingPagedResponse {
   pageSize: number;
   totalCount: number;
   totalPages: number;
+  serviceCounts?: Record<string, number> | null;
 }
 
 export interface AllBookingsQueryParams {
