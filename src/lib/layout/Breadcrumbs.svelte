@@ -8,6 +8,7 @@
     email: 'Email',
     receipts: 'Receipts history',
     quotations: 'Quotations',
+    itineraries: 'Itinerary Builder',
     heads: 'Heads',
     bookings: 'Bookings',
     all: 'All Bookings',

@@ -78,6 +78,13 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
       } catch {
         // Failed to parse error JSON
       }
+    } else {
+      try {
+        const text = await response.text();
+        if (text && text.trim()) errorBody = text.trim();
+      } catch {
+        // Failed to read error text
+      }
     }
     throw parseProblemDetails(response.status, errorBody);
   }
@@ -129,7 +136,20 @@ export async function apiFetchBlob(path: string, options: RequestOptions = {}): 
     ...rest
   });
   if (!response.ok) {
-    throw new Error(`Failed to fetch binary asset: ${response.statusText}`);
+    let detail = response.statusText;
+    const ct = (response.headers.get('content-type') || '').toLowerCase();
+    try {
+      if (ct.includes('json')) {
+        const errJson = await response.json();
+        detail = errJson?.detail || errJson?.message || errJson?.Message || errJson?.title || detail;
+      } else {
+        const errText = await response.text();
+        if (errText && errText.trim()) detail = errText.trim();
+      }
+    } catch {
+      // keep statusText
+    }
+    throw new Error(`Failed to fetch binary asset: ${detail}`);
   }
   return response.blob();
 }

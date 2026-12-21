@@ -15,7 +15,8 @@ import {
   Scale,
   Mail,
   Layers,
-  CalendarOff
+  CalendarOff,
+  Route
 } from 'lucide-svelte';
 import type { Component } from 'svelte';
 
@@ -75,6 +76,13 @@ export const navigationConfig: NavItem[] = [
     icon: FileSpreadsheet,
     permission: 'read:bookings',
     colorClass: 'text-teal-600 dark:text-teal-400'
+  },
+  {
+    label: 'Itinerary Builder',
+    route: '/itineraries',
+    icon: Route,
+    permission: 'read:bookings',
+    colorClass: 'text-violet-600 dark:text-violet-400'
   },
   {
     label: 'Bookings',

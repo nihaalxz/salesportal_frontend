@@ -309,3 +309,158 @@ export async function generateAiEmailDraft(payload: AiDraftEmailPayload): Promis
     body: JSON.stringify(payload)
   });
 }
+
+export interface EmailSignature {
+  id: number;
+  userEmailAccountId?: number | null;
+  accountEmailAddress?: string | null;
+  name: string;
+  htmlBody: string;
+  textBody?: string | null;
+  isDefault: boolean;
+  includeOnNew: boolean;
+  includeOnReply: boolean;
+  updatedAt: string;
+}
+
+export interface UpsertEmailSignaturePayload {
+  name: string;
+  userEmailAccountId?: number | null;
+  htmlBody: string;
+  textBody?: string | null;
+  isDefault: boolean;
+  includeOnNew: boolean;
+  includeOnReply: boolean;
+}
+
+export interface UploadEmailSignatureImageResponse {
+  url: string;
+  fileName: string;
+  sizeBytes: number;
+}
+
+export async function getEmailSignatures(): Promise<EmailSignature[]> {
+  return apiFetch<EmailSignature[]>('/api/sales/email/signatures');
+}
+
+export async function createEmailSignature(payload: UpsertEmailSignaturePayload): Promise<EmailSignature> {
+  return apiFetch<EmailSignature>('/api/sales/email/signatures', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function updateEmailSignature(signatureId: number, payload: UpsertEmailSignaturePayload): Promise<EmailSignature> {
+  return apiFetch<EmailSignature>(`/api/sales/email/signatures/${signatureId}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload)
+  });
+}
+
+export async function setDefaultEmailSignature(signatureId: number): Promise<EmailSignature[]> {
+  return apiFetch<EmailSignature[]>(`/api/sales/email/signatures/${signatureId}/default`, {
+    method: 'POST'
+  });
+}
+
+export async function deleteEmailSignature(signatureId: number): Promise<void> {
+  await apiFetch<void>(`/api/sales/email/signatures/${signatureId}`, {
+    method: 'DELETE'
+  });
+}
+
+export async function uploadEmailSignatureImage(file: File): Promise<UploadEmailSignatureImageResponse> {
+  const form = new FormData();
+  form.append('file', file);
+  return apiFetch<UploadEmailSignatureImageResponse>('/api/sales/email/signatures/upload-image', {
+    method: 'POST',
+    body: form
+  });
+}
+
+export function resolveSignatureAssetUrls(html: string): string {
+  if (!html) return '';
+  const base = DEFAULT_BASE_URL.replace(/\/+$/, '');
+  return html.replace(
+    /(<img\b[^>]*?\bsrc\s*=\s*)(["'])(\/(?:uploads|email-signature-assets)\/[^"']+)\2/gi,
+    (_m, prefix, quote, relPath) => `${prefix}${quote}${base}${relPath}${quote}`
+  );
+}
+
+export function pickSignatureForCompose(
+  signatures: EmailSignature[],
+  accountId: number | null | undefined,
+  isReplyOrForward: boolean
+): EmailSignature | null {
+  if (!signatures.length) return null;
+
+  const sortDefaults = (list: EmailSignature[]) =>
+    [...list].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || b.id - a.id);
+
+  const scoped = accountId != null ? sortDefaults(signatures.filter(s => s.userEmailAccountId === accountId)) : [];
+  if (scoped.length > 0) {
+    const candidate = scoped[0];
+    return (isReplyOrForward ? candidate.includeOnReply : candidate.includeOnNew) ? candidate : null;
+  }
+
+  const globalList = sortDefaults(signatures.filter(s => s.userEmailAccountId == null));
+  if (globalList.length > 0) {
+    const candidate = globalList[0];
+    return (isReplyOrForward ? candidate.includeOnReply : candidate.includeOnNew) ? candidate : null;
+  }
+
+  return null;
+}
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function composeEmailWithSignature(
+  messageText: string,
+  signature: EmailSignature | null,
+  isReplyOrForward: boolean
+): { htmlBody: string; textBody: string } {
+  const normalized = messageText || '';
+  const toHtml = (raw: string) => escapeHtmlText(raw).replace(/\n/g, '<br/>');
+
+  if (!signature) {
+    return {
+      htmlBody: `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; color: #1f2937;">${toHtml(normalized)}</div>`,
+      textBody: normalized
+    };
+  }
+
+  const sigPlain = (signature.textBody || '').trim();
+  const sigTextBlock = sigPlain ? `\n\n-- \n${sigPlain}` : '';
+  const sigHtmlBlock = `<div style="margin-top: 16px;">${signature.htmlBody}</div>`;
+
+  if (isReplyOrForward) {
+    const markers = ['\n\n--- On ', '\n\n---------- Forwarded message ---------'];
+    let splitIdx = -1;
+    for (const marker of markers) {
+      const idx = normalized.indexOf(marker);
+      if (idx !== -1 && (splitIdx === -1 || idx < splitIdx)) {
+        splitIdx = idx;
+      }
+    }
+
+    if (splitIdx !== -1) {
+      const top = normalized.slice(0, splitIdx);
+      const quoted = normalized.slice(splitIdx);
+      return {
+        htmlBody: `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; color: #1f2937;">${toHtml(top)}${sigHtmlBlock}${toHtml(quoted)}</div>`,
+        textBody: `${top}${sigTextBlock}${quoted}`
+      };
+    }
+  }
+
+  return {
+    htmlBody: `<div style="font-family: Arial, Helvetica, sans-serif; font-size: 14px; line-height: 1.55; color: #1f2937;">${toHtml(normalized)}${sigHtmlBlock}</div>`,
+    textBody: `${normalized}${sigTextBlock}`
+  };
+}

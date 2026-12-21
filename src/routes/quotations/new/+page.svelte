@@ -7,6 +7,7 @@
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import { lookupHeads as lookupHeadsApi } from '$lib/features/heads/api/heads-api';
   import { addLeadActivity, updateLeadStage } from '$lib/features/leads/api/leads-api';
+  import { getItineraryById } from '$lib/features/itineraries/api/itinerary-api';
   import { 
     createQuotation,
     SUPPORTED_SERVICES, 
@@ -107,6 +108,51 @@
     if (qp.get('name')) customerName = qp.get('name') || '';
     if (qp.get('contact')) customerContact = qp.get('contact') || '';
     if (qp.get('email')) customerEmail = qp.get('email') || '';
+
+    const rawItineraryId = qp.get('itineraryId');
+    if (rawItineraryId && Number(rawItineraryId) > 0) {
+      try {
+        const itn = await getItineraryById(Number(rawItineraryId));
+        if (itn.clientType === 'agent' && itn.agentId) {
+          clientType = 'agent';
+          headId = itn.agentId;
+        } else {
+          clientType = 'customer';
+          if (itn.headId) headId = itn.headId;
+        }
+        if (itn.leadId) sourceLeadId = itn.leadId;
+        if (itn.clientName) customerName = itn.clientName;
+        if (itn.clientContact) customerContact = itn.clientContact;
+        if (itn.clientEmail) customerEmail = itn.clientEmail;
+        const dayLines = (itn.days || [])
+          .map((d) => `Day ${d.dayNumber}: ${d.title}${d.city ? ` (${d.city})` : ''}`)
+          .join('\n');
+        const unitPrice = Number(itn.totalEstimatedPrice ?? 0);
+        items = [
+          {
+            serviceType: 'HOLIDAY PACKAGES',
+            description: [
+              `${itn.title} — ${itn.durationDays}D/${itn.nights}N`,
+              itn.destinations ? `Destinations: ${itn.destinations}` : '',
+              dayLines
+            ]
+              .filter(Boolean)
+              .join('\n'),
+            quantity: 1,
+            unitPrice,
+            totalAmount: unitPrice
+          }
+        ];
+        remarks = [
+          `Prepared from Itinerary ${itn.documentNumber}.`,
+          itn.inclusionsText ? `Inclusions:\n${itn.inclusionsText}` : ''
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+      } catch (err) {
+        console.error('Failed to prefill quotation from itinerary:', err);
+      }
+    }
 
     loadingHeads = true;
     try {

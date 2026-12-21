@@ -57,14 +57,20 @@
     deleteEmailPermanently,
     getAiEmailStatus,
     generateAiEmailDraft,
+    getEmailSignatures,
+    pickSignatureForCompose,
+    composeEmailWithSignature,
+    resolveSignatureAssetUrls,
     type EmailAccountStatus,
     type EmailFolder,
     type EmailFoldersCount,
     type EmailMessageSummary,
     type EmailMessageDetail,
     type AiEmailStatus,
-    type AiDraftMode
+    type AiDraftMode,
+    type EmailSignature
   } from '$lib/features/email/api/email-api';
+  import EmailSignaturesModal from '$lib/features/email/components/EmailSignaturesModal.svelte';
 
   // Account & Onboarding State
   let loadingAccount = $state(true);
@@ -123,6 +129,16 @@
   let savingDraft = $state(false);
   let composeError = $state('');
   let actionToast = $state('');
+
+  // Signatures State
+  let signatures = $state<EmailSignature[]>([]);
+  let showSignaturesModal = $state(false);
+  let selectedSignatureId = $state<number | null>(null);
+  let signatureIsReplyOrForward = $state(false);
+  let showComposeSignaturePreview = $state(false);
+  let activeComposeSignature = $derived(
+    selectedSignatureId ? signatures.find(s => s.id === selectedSignatureId) ?? null : null
+  );
 
   // AI Draft Assistant (Texas AI)
   let showAiPanel = $state(true);
@@ -257,7 +273,9 @@
         smtpUseSsl = accountStatus.companyMailDefaults.smtpUseSsl;
       }
       if (accountStatus?.isConnected) {
-        await Promise.all([refreshFolders(), loadMessages(1)]);
+        await Promise.all([refreshFolders(), loadMessages(1), refreshSignatures()]);
+      } else {
+        await refreshSignatures();
       }
     } catch (err: any) {
       accountError = err?.detail || err?.message || 'Failed to load email account status.';
@@ -380,6 +398,14 @@
     }
   }
 
+  async function refreshSignatures() {
+    try {
+      signatures = await getEmailSignatures();
+    } catch {
+      // Non-fatal
+    }
+  }
+
   async function loadMessages(targetPage = 1) {
     loadingMessages = true;
     mailError = '';
@@ -452,6 +478,9 @@
     aiReplyContext = '';
     aiRecipientName = '';
     aiError = '';
+    signatureIsReplyOrForward = false;
+    selectedSignatureId = pickSignatureForCompose(signatures, composeFromAccountId, false)?.id ?? null;
+    showComposeSignaturePreview = false;
     showCompose = true;
     if (!aiStatus) refreshAiStatus();
   }
@@ -473,6 +502,9 @@
     aiReplyContext = '';
     aiRecipientName = '';
     aiError = '';
+    signatureIsReplyOrForward = false;
+    selectedSignatureId = null;
+    showComposeSignaturePreview = false;
     showCompose = true;
     if (!aiStatus) refreshAiStatus();
   }
@@ -507,6 +539,9 @@
     aiReplyContext = origText;
     aiRecipientName = selectedDetail.fromName || selectedDetail.from;
     aiError = '';
+    signatureIsReplyOrForward = true;
+    selectedSignatureId = pickSignatureForCompose(signatures, composeFromAccountId, true)?.id ?? null;
+    showComposeSignaturePreview = false;
     showCompose = true;
     if (!aiStatus) refreshAiStatus();
   }
@@ -530,6 +565,9 @@
     aiReplyContext = '';
     aiRecipientName = '';
     aiError = '';
+    signatureIsReplyOrForward = true;
+    selectedSignatureId = pickSignatureForCompose(signatures, composeFromAccountId, true)?.id ?? null;
+    showComposeSignaturePreview = false;
     showCompose = true;
     if (!aiStatus) refreshAiStatus();
   }
@@ -543,15 +581,16 @@
     sendingEmail = true;
     composeError = '';
     try {
-      const html = composeBody.replace(/\n/g, '<br/>');
+      const selectedSig = selectedSignatureId ? signatures.find(s => s.id === selectedSignatureId) ?? null : null;
+      const { htmlBody, textBody } = composeEmailWithSignature(composeBody, selectedSig, signatureIsReplyOrForward);
       const targetAccountId = composeFromAccountId ?? selectedAccountId;
       await sendEmailMessage({
         to: composeTo.trim(),
         cc: composeCc.trim() || undefined,
         bcc: composeBcc.trim() || undefined,
         subject: composeSubject.trim() || '(No Subject)',
-        htmlBody: html,
-        textBody: composeBody,
+        htmlBody,
+        textBody,
         inReplyTo: composeInReplyTo,
         threadId: composeThreadId,
         draftIdToDelete: composeDraftId,
@@ -572,14 +611,16 @@
     savingDraft = true;
     composeError = '';
     try {
+      const selectedSig = selectedSignatureId ? signatures.find(s => s.id === selectedSignatureId) ?? null : null;
+      const { htmlBody, textBody } = composeEmailWithSignature(composeBody, selectedSig, signatureIsReplyOrForward);
       const res = await saveEmailDraft({
         draftId: composeDraftId,
         to: composeTo.trim(),
         cc: composeCc.trim() || undefined,
         bcc: composeBcc.trim() || undefined,
         subject: composeSubject.trim(),
-        htmlBody: composeBody.replace(/\n/g, '<br/>'),
-        textBody: composeBody,
+        htmlBody,
+        textBody,
         attachments: composeAttachments,
         accountId: composeFromAccountId ?? selectedAccountId
       });
@@ -666,8 +707,8 @@
 </script>
 
 <PageHeader title="Email" description="Private salesman mailbox — send, receive, star, and manage drafts.">
-  {#if accountStatus?.isConnected}
-    <div class="flex flex-wrap items-center gap-2">
+  <div class="flex flex-wrap items-center gap-2">
+    {#if accountStatus?.isConnected}
       {#if (accountStatus.accounts?.length ?? 0) > 1}
         <select
           aria-label="Switch active email account"
@@ -691,16 +732,22 @@
           <span>{accountStatus.emailAddress}</span>
         </span>
       {/if}
-      <Button variant="outline" size="sm" onclick={openAddAccount} class="gap-1.5 text-xs">
+    {/if}
+    <Button variant="outline" size="sm" onclick={() => showSignaturesModal = true} class="gap-1.5 text-xs cursor-pointer">
+      <PenSquare class="h-3.5 w-3.5" />
+      <span>Signatures{signatures.length > 0 ? ` (${signatures.length})` : ''}</span>
+    </Button>
+    {#if accountStatus?.isConnected}
+      <Button variant="outline" size="sm" onclick={openAddAccount} class="gap-1.5 text-xs cursor-pointer">
         <Plus class="h-3.5 w-3.5" />
         <span>Add Account</span>
       </Button>
-      <Button variant="outline" size="sm" onclick={() => handleDisconnect(selectedAccountId)} class="gap-1.5 text-xs">
+      <Button variant="outline" size="sm" onclick={() => handleDisconnect(selectedAccountId)} class="gap-1.5 text-xs cursor-pointer">
         <LogOut class="h-3.5 w-3.5" />
         <span>Disconnect</span>
       </Button>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </PageHeader>
 
 {#snippet connectionCards()}
@@ -1189,7 +1236,7 @@
 <!-- ─── Compose / Reply / Draft Modal ─── -->
 {#if showCompose}
   <div class="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
-    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[92vh]">
       <div class="px-5 py-3.5 border-b border-border flex items-center justify-between bg-muted/20">
         <div class="flex items-center gap-2.5">
           <h3 class="font-bold text-sm text-foreground">
@@ -1222,6 +1269,9 @@
             <select
               id="composeFrom"
               bind:value={composeFromAccountId}
+              onchange={() => {
+                selectedSignatureId = pickSignatureForCompose(signatures, composeFromAccountId, signatureIsReplyOrForward)?.id ?? null;
+              }}
               class="flex-1 h-9 rounded-md border border-input bg-background px-3 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
             >
               {#each accountStatus?.accounts ?? [] as acc (acc.id)}
@@ -1363,6 +1413,61 @@
           class="w-full rounded-md border border-input bg-background px-3 py-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
         ></textarea>
 
+        <!-- Email Signature Bar -->
+        <div class="rounded-lg border border-border bg-muted/20 px-3 py-2 space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0 flex-1">
+              <span class="text-[11px] font-semibold text-muted-foreground shrink-0">Signature:</span>
+              <select
+                aria-label="Email signature"
+                value={selectedSignatureId ?? ''}
+                onchange={(e) => {
+                  const val = (e.currentTarget as HTMLSelectElement).value;
+                  selectedSignatureId = val ? Number(val) : null;
+                  if (!val) showComposeSignaturePreview = false;
+                }}
+                class="h-7 max-w-sm rounded border border-input bg-background px-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              >
+                <option value="">No signature</option>
+                {#each signatures as sig (sig.id)}
+                  <option value={sig.id}>
+                    {sig.name}{sig.isDefault ? ' (Default)' : ''}
+                  </option>
+                {/each}
+              </select>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              {#if activeComposeSignature}
+                <button
+                  type="button"
+                  onclick={() => showComposeSignaturePreview = !showComposeSignaturePreview}
+                  class="text-[11px] font-medium text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  {showComposeSignaturePreview ? 'Hide preview' : 'Preview'}
+                </button>
+              {/if}
+              <button
+                type="button"
+                onclick={() => showSignaturesModal = true}
+                class="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
+              >
+                Manage Signatures
+              </button>
+            </div>
+          </div>
+
+          {#if activeComposeSignature && showComposeSignaturePreview}
+            <div class="border border-border rounded bg-white overflow-x-auto">
+              <iframe
+                title="Compose signature preview"
+                sandbox=""
+                srcdoc={`<!DOCTYPE html><html><head><meta charset="utf-8"><style>html,body{margin:0;padding:8px;background:#ffffff;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#1e293b;}img{max-width:100%;height:auto;}</style></head><body>${resolveSignatureAssetUrls(activeComposeSignature.htmlBody)}</body></html>`}
+                class="w-full min-w-[780px] h-56 border-0 block"
+              ></iframe>
+            </div>
+          {/if}
+        </div>
+
         {#if composeAttachments.length > 0}
           <div class="flex flex-wrap gap-1.5">
             {#each composeAttachments as file, idx}
@@ -1437,4 +1542,25 @@
       </div>
     </div>
   </div>
+{/if}
+
+{#if showSignaturesModal}
+  <EmailSignaturesModal
+    {signatures}
+    accounts={accountStatus?.accounts ?? []}
+    activeAccountId={selectedAccountId}
+    defaultDisplayName={accountStatus?.displayName || $authState.user?.name || ''}
+    defaultEmailAddress={accountStatus?.emailAddress || ''}
+    onClose={() => showSignaturesModal = false}
+    onChanged={(updated, msg) => {
+      const hadNoneBefore = signatures.length === 0;
+      signatures = updated;
+      if (showCompose) {
+        if (hadNoneBefore || (selectedSignatureId && !updated.some(s => s.id === selectedSignatureId))) {
+          selectedSignatureId = pickSignatureForCompose(updated, composeFromAccountId, signatureIsReplyOrForward)?.id ?? null;
+        }
+      }
+      if (msg) showToast(msg);
+    }}
+  />
 {/if}

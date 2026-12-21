@@ -33,6 +33,7 @@
     MessageSquare,
     Phone,
     RefreshCw,
+    Route,
     Send,
     Trash2,
     UserCheck
@@ -213,6 +214,18 @@
     if (lead.email) params.set('email', lead.email);
     if (lead.convertedHeadId) params.set('headId', String(lead.convertedHeadId));
     goto(`/quotations/new?${params.toString()}`);
+  }
+
+  function openItineraryWithLead() {
+    if (!lead) return;
+    const params = new URLSearchParams({
+      leadId: String(lead.id),
+      name: lead.name || '',
+      contact: `${lead.countryCode || ''} ${lead.mobileNo || ''}`.trim()
+    });
+    if (lead.email) params.set('email', lead.email);
+    if (lead.convertedHeadId) params.set('headId', String(lead.convertedHeadId));
+    goto(`/itineraries/new?${params.toString()}`);
   }
 
   function parseServices(servicesJson?: string | null): string[] {
@@ -567,6 +580,11 @@
                 </div>
               </form>
             {/if}
+
+            <Button size="default" variant="outline" onclick={openItineraryWithLead} class="w-full gap-1.5">
+              <Route class="h-4 w-4 text-primary" />
+              <span>Build Itinerary</span>
+            </Button>
 
             <Button size="default" variant="outline" onclick={openQuotationWithLead} class="w-full gap-1.5">
               <FileSpreadsheet class="h-4 w-4 text-primary" />

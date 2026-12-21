@@ -1,6 +1,9 @@
 <script lang="ts">
   import { goto } from '$app/navigation';
+  import { page } from '$app/state';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import { countries } from '$lib/utils/countries';
+  import { getItineraryById } from '$lib/features/itineraries/api/itinerary-api';
   import PassportScanButton from '$lib/components/PassportScanButton.svelte';
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import MultiCountrySelect from '$lib/components/MultiCountrySelect.svelte';
@@ -109,6 +112,40 @@
     }).catch(err => {
       console.error('Failed to load suppliers:', err);
     });
+
+    const rawItineraryId = page.url.searchParams.get('itineraryId');
+    if (rawItineraryId && Number(rawItineraryId) > 0) {
+      getItineraryById(Number(rawItineraryId))
+        .then((itn) => {
+          if (itn.clientType === 'agent' && itn.agentId) {
+            clientType = 'agent';
+            agentId = itn.agentId;
+          } else {
+            clientType = 'customer';
+            if (itn.headId) headId = itn.headId;
+          }
+          if (itn.durationDays > 0) days = itn.durationDays;
+          if (itn.totalEstimatedPrice != null && itn.totalEstimatedPrice > 0) {
+            amount = Number(itn.totalEstimatedPrice);
+          }
+          if (itn.clientName && !passengers[0]?.passengerName) {
+            passengers = [{ prefix: 'Mr.', passengerName: itn.clientName }, ...passengers.slice(1)];
+          }
+          if (itn.destinations) {
+            const matched = itn.destinations
+              .split(',')
+              .map((s) => s.trim())
+              .map((tok) => countries.find((c) => c.name.toLowerCase() === tok.toLowerCase())?.name)
+              .filter((name): name is string => Boolean(name));
+            if (matched.length > 0) {
+              selectedCountries = Array.from(new Set(matched));
+            }
+          }
+        })
+        .catch((err) => {
+          console.error('Failed to prefill holiday booking from itinerary:', err);
+        });
+    }
   });
 
   // Generate unique idempotency key for this form session
