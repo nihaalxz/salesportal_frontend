@@ -4,11 +4,16 @@ import { apiFetch } from '$lib/api/client';
 
 export interface Dispute {
   id: number;
+  documentNumber?: string | null;
   userId: number;
   headId: number | null;
   headName: string | null;
   disputableId: number;
   disputableType: string;
+  disputableDocumentNumber?: string | null;
+  clientType?: string | null;
+  agentName?: string | null;
+  applicantName?: string | null;
   subject: string;
   description: string;
   status: string; // 'open' | 'resolved' | 'rejected'
@@ -97,6 +102,10 @@ export interface DisputeBookingOption {
   headId: number | null;
   headName: string | null;
   amount: number;
+  documentNumber?: string | null;
+  clientType?: string | null;
+  agentName?: string | null;
+  applicantName?: string | null;
 }
 
 /**

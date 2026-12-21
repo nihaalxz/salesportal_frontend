@@ -20,7 +20,12 @@
     Banknote,
     Info,
     Plus,
-    Loader2
+    Loader2,
+    ChevronDown,
+    Check,
+    X,
+    User,
+    Building2
   } from 'lucide-svelte';
   import {
     getDisputes,
@@ -62,12 +67,43 @@
 
   let bookingOptions = $state<DisputeBookingOption[]>([]);
   let loadingBookingOptions = $state(false);
+  let bookingDropdownOpen = $state(false);
+  let bookingSearch = $state('');
+  let showAllBookingOptions = $state(false);
+  let bookingDropdownRef = $state<HTMLDivElement | null>(null);
+  let bookingSearchInputRef = $state<HTMLInputElement | null>(null);
+
+  const BOOKING_VISIBLE_LIMIT = 60;
+
+  const selectedBookingOption = $derived(
+    bookingOptions.find(b => String(b.id) === formDisputableId) ?? null
+  );
+
+  const filteredBookingOptions = $derived.by(() => {
+    const q = bookingSearch.toLowerCase().trim();
+    if (!q) return bookingOptions;
+    const tokens = q.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return bookingOptions;
+    return bookingOptions.filter((b) => {
+      const text = `${b.documentNumber || ''} ${b.applicantName || ''} ${b.headName || ''} ${b.agentName || ''} ${b.label || ''}`.toLowerCase();
+      return tokens.every(t => text.includes(t));
+    });
+  });
+
+  const visibleBookingOptions = $derived(
+    showAllBookingOptions || filteredBookingOptions.length <= BOOKING_VISIBLE_LIMIT
+      ? filteredBookingOptions
+      : filteredBookingOptions.slice(0, BOOKING_VISIBLE_LIMIT)
+  );
 
   async function fetchBookingOptions(serviceType: string) {
     loadingBookingOptions = true;
     bookingOptions = [];
     formDisputableId = '';
     formHeadId = null;
+    bookingDropdownOpen = false;
+    bookingSearch = '';
+    showAllBookingOptions = false;
     try {
       bookingOptions = await getDisputeBookingOptions(serviceType);
       if (bookingOptions.length > 0) {
@@ -90,17 +126,55 @@
     fetchBookingOptions(newType);
   }
 
-  function handleBookingIdChange(idStr: string) {
-    formDisputableId = idStr;
-    const selected = bookingOptions.find(b => String(b.id) === idStr);
-    if (selected) {
-      formHeadId = selected.headId;
-      if (selected.amount > 0) {
-        formRefundAmount = String(selected.amount);
-      }
-    } else {
-      formHeadId = null;
+  function selectBookingOption(option: DisputeBookingOption) {
+    formDisputableId = String(option.id);
+    formHeadId = option.headId;
+    if (option.amount > 0) {
+      formRefundAmount = String(option.amount);
     }
+    bookingDropdownOpen = false;
+    bookingSearch = '';
+  }
+
+  function toggleBookingDropdown(e: MouseEvent) {
+    e.stopPropagation();
+    if (loadingBookingOptions || bookingOptions.length === 0) return;
+    bookingDropdownOpen = !bookingDropdownOpen;
+    if (bookingDropdownOpen) {
+      bookingSearch = '';
+      showAllBookingOptions = false;
+      requestAnimationFrame(() => {
+        bookingSearchInputRef?.focus();
+      });
+    }
+  }
+
+  function handleWindowClick(e: MouseEvent) {
+    if (bookingDropdownOpen && bookingDropdownRef && !bookingDropdownRef.contains(e.target as Node)) {
+      bookingDropdownOpen = false;
+    }
+  }
+
+  function handleWindowKeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && bookingDropdownOpen) {
+      bookingDropdownOpen = false;
+    }
+  }
+
+  function getPartyDisplay(d: { headName?: string | null; agentName?: string | null; clientType?: string | null }) {
+    const isAgent = (d.clientType || '').toLowerCase() === 'agent' || (!!d.agentName && !d.headName);
+    if (isAgent) {
+      return {
+        kind: 'Agent',
+        primary: d.agentName || d.headName || '—',
+        secondary: d.headName && d.agentName && d.headName !== d.agentName ? d.headName : null
+      };
+    }
+    return {
+      kind: d.headName ? 'Head' : null,
+      primary: d.headName || d.agentName || '—',
+      secondary: d.agentName && d.headName && d.agentName !== d.headName ? d.agentName : null
+    };
   }
 
   function openCreateModal() {
@@ -203,7 +277,7 @@
   const openCount   = $derived(items.filter(d => d.status === 'open').length);
   const resolvedCount = $derived(items.filter(d => d.status === 'resolved').length);
   const refundTotal = $derived(
-    items.filter(d => d.refundProcessed && d.approvedRefundAmount).reduce((s, d) => s + (d.approvedRefundAmount ?? 0), 0)
+    items.filter(d => d.status === 'resolved' && d.approvedRefundAmount).reduce((s, d) => s + (d.approvedRefundAmount ?? 0), 0)
   );
 
   const SERVICE_TYPES = [
@@ -281,12 +355,12 @@
   <Card class="border-l-4 border-l-primary">
     <CardContent class="pt-5">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Refunds Paid</span>
+        <span class="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Approved Refunds</span>
         <Banknote class="h-4 w-4 text-primary" />
       </div>
       {#if loading}<Skeleton class="h-7 w-20 mt-2" />
       {:else}<div class="text-2xl font-bold mt-2 font-mono"><MoneyDisplay amount={refundTotal} currency="BHD" /></div>{/if}
-      <p class="text-[10px] text-muted-foreground mt-1">Approved refunds (this page)</p>
+      <p class="text-[10px] text-muted-foreground mt-1">Approved claims (manual settlement, this page)</p>
     </CardContent>
   </Card>
 </div>
@@ -316,8 +390,8 @@
           <Search class="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground pointer-events-none" />
           <input
             type="text"
-            placeholder="Search by Document Ref, subject or description…"
-            class="h-8 pl-8 pr-3 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 w-56"
+            placeholder="Search Dispute #, Booking #, Applicant, Head/Agent…"
+            class="h-8 pl-8 pr-3 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 w-64"
             bind:value={searchInput}
             onkeydown={(e) => e.key === 'Enter' && applySearch()}
           />
@@ -352,9 +426,10 @@
             <thead>
               <tr class="bg-muted/40 border-b border-border text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                 <th class="px-4 py-3">Dispute No</th>
-                <th class="px-4 py-3">Customer</th>
+                <th class="px-4 py-3">Booking Ref</th>
+                <th class="px-4 py-3">Head / Agent</th>
+                <th class="px-4 py-3">Applicant</th>
                 <th class="px-4 py-3">Subject</th>
-                <th class="px-4 py-3">Service Type</th>
                 <th class="px-4 py-3">Refund Req.</th>
                 <th class="px-4 py-3">Approved</th>
                 <th class="px-4 py-3">Status</th>
@@ -364,14 +439,41 @@
             </thead>
             <tbody class="divide-y divide-border">
               {#each items as d (d.id)}
+                {@const party = getPartyDisplay(d)}
                 <tr class="hover:bg-muted/20 transition-colors group">
-                  <td class="px-4 py-3">
-                    <span class="font-mono text-xs font-semibold text-foreground block">{d.documentNumber}</span>
+                  <td class="px-4 py-3 whitespace-nowrap">
+                    <span class="font-mono text-xs font-semibold text-foreground block">{d.documentNumber || `TXSDISP-${String(d.id).padStart(6, '0')}`}</span>
                     <span class="text-[11px] text-muted-foreground block font-mono mt-0.5">{fmtDate(d.createdAt)}</span>
                   </td>
-                  <td class="px-4 py-3">
-                    {#if d.headName}
-                      <span class="text-xs font-medium text-foreground">{d.headName}</span>
+                  <td class="px-4 py-3 whitespace-nowrap">
+                    <span class="font-mono text-xs font-semibold text-primary block">
+                      {d.disputableDocumentNumber || `#${d.disputableId}`}
+                    </span>
+                    <span class="inline-flex items-center gap-1 text-[10px] bg-muted px-1.5 py-0.5 rounded text-muted-foreground font-mono mt-0.5">
+                      <CreditCard class="h-2.5 w-2.5 shrink-0" />
+                      {d.disputableType}
+                    </span>
+                  </td>
+                  <td class="px-4 py-3 max-w-[170px]">
+                    {#if party.primary !== '—'}
+                      <div class="flex items-center gap-1.5">
+                        {#if party.kind}
+                          <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold {party.kind === 'Agent' ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400' : 'bg-muted text-muted-foreground'}">
+                            {party.kind}
+                          </span>
+                        {/if}
+                        <span class="text-xs font-medium text-foreground truncate" title={party.primary}>{party.primary}</span>
+                      </div>
+                      {#if party.secondary}
+                        <span class="text-[10px] text-muted-foreground block truncate mt-0.5">{party.secondary}</span>
+                      {/if}
+                    {:else}
+                      <span class="text-xs text-muted-foreground/50">—</span>
+                    {/if}
+                  </td>
+                  <td class="px-4 py-3 max-w-[180px]">
+                    {#if d.applicantName}
+                      <span class="text-xs font-medium text-foreground line-clamp-2" title={d.applicantName}>{d.applicantName}</span>
                     {:else}
                       <span class="text-xs text-muted-foreground/50">—</span>
                     {/if}
@@ -379,13 +481,7 @@
                   <td class="px-4 py-3 max-w-[180px]">
                     <span class="text-xs text-foreground line-clamp-2" title={d.subject}>{d.subject}</span>
                   </td>
-                  <td class="px-4 py-3">
-                    <span class="inline-flex items-center gap-1 text-xs bg-muted px-2 py-0.5 rounded text-muted-foreground font-mono">
-                      <CreditCard class="h-3 w-3 shrink-0" />
-                      {d.disputableType}
-                    </span>
-                  </td>
-                  <td class="px-4 py-3 font-mono text-xs">
+                  <td class="px-4 py-3 font-mono text-xs whitespace-nowrap">
                     {#if d.isRefund && d.refundAmount}
                       <MoneyDisplay amount={d.refundAmount} currency="BHD" />
                     {:else if d.isRefund}
@@ -394,11 +490,14 @@
                       <span class="text-muted-foreground/40">—</span>
                     {/if}
                   </td>
-                  <td class="px-4 py-3 font-mono text-xs">
-                    {#if d.refundProcessed && d.approvedRefundAmount}
+                  <td class="px-4 py-3 font-mono text-xs whitespace-nowrap">
+                    {#if d.approvedRefundAmount && d.approvedRefundAmount > 0}
                       <span class="text-green-600 dark:text-green-400 font-semibold">
                         <MoneyDisplay amount={d.approvedRefundAmount} currency="BHD" />
                       </span>
+                      {#if !d.refundProcessed}
+                        <span class="block text-[10px] font-sans text-amber-600 dark:text-amber-400">Manual</span>
+                      {/if}
                     {:else}
                       <span class="text-muted-foreground/40">—</span>
                     {/if}
@@ -476,6 +575,8 @@
   </CardContent>
 </Card>
 
+<svelte:window onclick={handleWindowClick} onkeydown={handleWindowKeydown} />
+
 <!-- ─── Create Dispute Modal ─────────────────────────────────────────────── -->
 {#if showCreateModal}
   <div
@@ -484,7 +585,7 @@
     aria-modal="true"
     onclick={(e) => { if (e.target === e.currentTarget) showCreateModal = false; }}
   >
-    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-lg overflow-hidden">
+    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-3xl overflow-hidden">
       <div class="flex items-center justify-between p-5 border-b border-border bg-muted/10">
         <div>
           <h2 class="text-base font-semibold text-foreground flex items-center gap-2">
@@ -497,7 +598,7 @@
       </div>
 
       <form onsubmit={handleCreate}>
-        <div class="p-5 space-y-4 overflow-y-auto max-h-[65vh]">
+        <div class="p-5 space-y-4 overflow-y-auto max-h-[72vh]">
           {#if createError}
             <div class="text-xs text-destructive bg-destructive/10 border border-destructive/20 rounded p-2.5">{createError}</div>
           {/if}
@@ -515,8 +616,8 @@
             />
           </div>
 
-          <!-- Service Type + Booking Dropdown -->
-          <div class="grid grid-cols-2 gap-3">
+          <!-- Service Type + Searchable Booking Dropdown -->
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div class="space-y-1.5">
               <label class="text-xs font-semibold text-muted-foreground" for="d-type">Service Type *</label>
               <select
@@ -532,26 +633,125 @@
               </select>
             </div>
 
-            <div class="space-y-1.5">
-              <label class="text-xs font-semibold text-muted-foreground" for="d-bid">Select Booking *</label>
-              <select
+            <div class="space-y-1.5 md:col-span-2 relative" bind:this={bookingDropdownRef}>
+              <label class="text-xs font-semibold text-muted-foreground" for="d-bid">Select Booking (Searchable) *</label>
+              <button
                 id="d-bid"
-                class="w-full h-9 px-3 text-xs rounded-md border border-border bg-background text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50"
-                value={formDisputableId}
-                onchange={(e) => handleBookingIdChange(e.currentTarget.value)}
+                type="button"
+                onclick={toggleBookingDropdown}
                 disabled={loadingBookingOptions || bookingOptions.length === 0}
-                required
+                class="w-full h-9 px-3 text-xs rounded-md border border-border bg-background text-foreground flex items-center justify-between gap-2 text-left focus:outline-none focus:ring-1 focus:ring-primary/40 disabled:opacity-50 cursor-pointer"
               >
-                {#if loadingBookingOptions}
-                  <option value="">Loading bookings…</option>
-                {:else if bookingOptions.length === 0}
-                  <option value="">No bookings found</option>
-                {:else}
-                  {#each bookingOptions as b (b.id)}
-                    <option value={String(b.id)}>{b.label}</option>
-                  {/each}
-                {/if}
-              </select>
+                <span class="truncate">
+                  {#if loadingBookingOptions}
+                    Loading bookings…
+                  {:else if bookingOptions.length === 0}
+                    No bookings found
+                  {:else if selectedBookingOption}
+                    {selectedBookingOption.label}
+                  {:else}
+                    -- Select Booking --
+                  {/if}
+                </span>
+                <ChevronDown class="h-3.5 w-3.5 text-muted-foreground shrink-0 transition-transform {bookingDropdownOpen ? 'rotate-180' : ''}" />
+              </button>
+
+              {#if bookingDropdownOpen}
+                <div
+                  class="absolute left-0 right-0 top-full mt-1 z-[120] bg-card border border-border rounded-lg shadow-xl overflow-hidden"
+                >
+                  <div class="p-2 border-b border-border bg-muted/20 flex items-center gap-2">
+                    <Search class="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                    <input
+                      bind:this={bookingSearchInputRef}
+                      type="text"
+                      placeholder="Search by document #, applicant, head or agent…"
+                      bind:value={bookingSearch}
+                      oninput={() => { showAllBookingOptions = false; }}
+                      class="w-full text-xs bg-transparent text-foreground focus:outline-none placeholder:text-muted-foreground/60"
+                    />
+                    {#if bookingSearch}
+                      <button
+                        type="button"
+                        onclick={() => { bookingSearch = ''; }}
+                        class="text-muted-foreground hover:text-foreground cursor-pointer"
+                        aria-label="Clear booking search"
+                      >
+                        <X class="h-3.5 w-3.5" />
+                      </button>
+                    {/if}
+                  </div>
+
+                  <div class="max-h-64 overflow-y-auto divide-y divide-border/50">
+                    {#if visibleBookingOptions.length === 0}
+                      <div class="p-4 text-center text-xs text-muted-foreground">
+                        No bookings match "{bookingSearch}".
+                      </div>
+                    {:else}
+                      {#each visibleBookingOptions as b (b.id)}
+                        {@const isSelected = String(b.id) === formDisputableId}
+                        <button
+                          type="button"
+                          onclick={() => selectBookingOption(b)}
+                          class="w-full px-3 py-2 text-left hover:bg-muted/40 transition-colors flex items-start justify-between gap-2 cursor-pointer {isSelected ? 'bg-primary/5' : ''}"
+                        >
+                          <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2">
+                              <span class="font-mono text-xs font-semibold text-primary">
+                                {b.documentNumber || `#${b.id}`}
+                              </span>
+                              {#if b.applicantName}
+                                <span class="text-xs font-medium text-foreground truncate">
+                                  {b.applicantName}
+                                </span>
+                              {/if}
+                            </div>
+                            <div class="text-[11px] text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+                              {#if b.agentName}
+                                <span>Agent: {b.agentName}</span>
+                              {:else if b.headName}
+                                <span>Head: {b.headName}</span>
+                              {/if}
+                              {#if b.amount > 0}
+                                <span class="font-mono">· {b.amount.toFixed(3)} BHD</span>
+                              {/if}
+                            </div>
+                          </div>
+                          {#if isSelected}
+                            <Check class="h-4 w-4 text-primary shrink-0 mt-0.5" />
+                          {/if}
+                        </button>
+                      {/each}
+                      {#if !showAllBookingOptions && filteredBookingOptions.length > BOOKING_VISIBLE_LIMIT}
+                        <button
+                          type="button"
+                          onclick={() => { showAllBookingOptions = true; }}
+                          class="w-full py-2 text-center text-xs font-medium text-primary hover:bg-muted/30 cursor-pointer"
+                        >
+                          Show all {filteredBookingOptions.length} matching bookings
+                        </button>
+                      {/if}
+                    {/if}
+                  </div>
+                </div>
+              {/if}
+
+              {#if selectedBookingOption}
+                <div class="mt-1.5 px-2.5 py-1.5 rounded-md bg-muted/30 border border-border/60 text-[11px] flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+                  <span>
+                    <strong class="text-foreground">Ref:</strong>
+                    <span class="font-mono">{selectedBookingOption.documentNumber || `#${selectedBookingOption.id}`}</span>
+                  </span>
+                  {#if selectedBookingOption.applicantName}
+                    <span><strong class="text-foreground">Applicant:</strong> {selectedBookingOption.applicantName}</span>
+                  {/if}
+                  {#if selectedBookingOption.agentName}
+                    <span><strong class="text-foreground">Agent:</strong> {selectedBookingOption.agentName}</span>
+                  {:else if selectedBookingOption.headName}
+                    <span><strong class="text-foreground">Head:</strong> {selectedBookingOption.headName}</span>
+                  {/if}
+                </div>
+              {/if}
             </div>
           </div>
 
@@ -641,18 +841,19 @@
 <!-- ─── Detail Modal ──────────────────────────────────────────────────────── -->
 {#if selectedDispute}
   {@const d = selectedDispute}
+  {@const dParty = getPartyDisplay(d)}
   <div
     class="fixed inset-0 z-[100] bg-background/70 backdrop-blur-sm flex items-center justify-center p-4"
     role="dialog"
     aria-modal="true"
     onclick={(e) => { if (e.target === e.currentTarget) selectedDispute = null; }}
   >
-    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-lg overflow-hidden">
+    <div class="bg-card border border-border rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden">
       <div class="flex items-start justify-between p-5 border-b border-border bg-muted/10">
         <div>
           <h2 class="text-base font-semibold text-foreground flex items-center gap-2">
             <Scale class="h-4 w-4 text-primary" />
-            Dispute {d.documentNumber}
+            Dispute {d.documentNumber || `TXSDISP-${String(d.id).padStart(6, '0')}`}
           </h2>
           <p class="text-xs text-muted-foreground mt-0.5">{d.subject}</p>
         </div>
@@ -673,13 +874,23 @@
           {/if}
         </div>
 
-        <div class="grid grid-cols-2 gap-x-6 gap-y-3 text-xs">
-          <div><p class="text-muted-foreground font-medium">Customer</p><p class="text-foreground mt-0.5">{d.headName ?? '—'}</p></div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-x-6 gap-y-3 text-xs">
+          <div>
+            <p class="text-muted-foreground font-medium">Booking Ref</p>
+            <p class="text-foreground mt-0.5 font-mono font-semibold text-primary">{d.disputableDocumentNumber || `#${d.disputableId}`}</p>
+          </div>
           <div><p class="text-muted-foreground font-medium">Service Type</p><p class="text-foreground mt-0.5 font-mono">{d.disputableType}</p></div>
-          <div><p class="text-muted-foreground font-medium">Booking ID</p><p class="text-foreground mt-0.5 font-mono">#{d.disputableId}</p></div>
           <div><p class="text-muted-foreground font-medium">Date Filed</p><p class="text-foreground mt-0.5">{fmtDate(d.createdAt)}</p></div>
+          <div>
+            <p class="text-muted-foreground font-medium">{dParty.kind === 'Agent' ? 'Agent' : 'Head / Customer'}</p>
+            <p class="text-foreground mt-0.5 font-medium">{dParty.primary}</p>
+          </div>
+          <div>
+            <p class="text-muted-foreground font-medium">Applicant Name</p>
+            <p class="text-foreground mt-0.5 font-medium">{d.applicantName ?? '—'}</p>
+          </div>
           {#if d.name}
-            <div><p class="text-muted-foreground font-medium">Name</p><p class="text-foreground mt-0.5 font-semibold">{d.name}</p></div>
+            <div><p class="text-muted-foreground font-medium">Beneficiary Name</p><p class="text-foreground mt-0.5 font-semibold">{d.name}</p></div>
           {/if}
           {#if d.iban}
             <div><p class="text-muted-foreground font-medium">IBAN</p><p class="text-foreground mt-0.5 font-mono font-semibold">{d.iban}</p></div>
@@ -689,8 +900,8 @@
               <p class="text-foreground mt-0.5 font-mono font-semibold">{d.refundAmount ? '' : '—'}{#if d.refundAmount}<MoneyDisplay amount={d.refundAmount} currency="BHD" />{/if}</p>
             </div>
             <div><p class="text-muted-foreground font-medium">Approved Refund</p>
-              <p class="mt-0.5 font-mono font-semibold {d.refundProcessed ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground/50'}">
-                {#if d.refundProcessed && d.approvedRefundAmount}<MoneyDisplay amount={d.approvedRefundAmount} currency="BHD" />{:else}—{/if}
+              <p class="mt-0.5 font-mono font-semibold {d.approvedRefundAmount ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground/50'}">
+                {#if d.approvedRefundAmount}<MoneyDisplay amount={d.approvedRefundAmount} currency="BHD" />{!d.refundProcessed ? ' (Manual)' : ''}{:else}—{/if}
               </p>
             </div>
           {/if}
