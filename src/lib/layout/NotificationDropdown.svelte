@@ -134,6 +134,35 @@
     }
   }
 
+  function getStatusTone(status?: string): 'approved' | 'rejected' | 'info' {
+    const normalized = (status || '').trim().toLowerCase().replace(/_/g, ' ');
+    if (normalized === 'success' || normalized === 'approved' || normalized === 'completed') {
+      return 'approved';
+    }
+    if (
+      normalized === 'rejected' ||
+      normalized === 'cancelled' ||
+      normalized === 'deal cancelled' ||
+      normalized === 'failed'
+    ) {
+      return 'rejected';
+    }
+    return 'info';
+  }
+
+  function isVisaType(serviceType?: string): boolean {
+    const t = (serviceType || '').trim().toLowerCase();
+    return t === 'visa_application' || t === 'visa' || t === 'visas';
+  }
+
+  function getCountryLabel(serviceType?: string): string {
+    const t = (serviceType || '').trim().toLowerCase();
+    if (isVisaType(t)) return 'Visa Country';
+    if (t === 'flight_booking' || t === 'flights' || t === 'transportation' || t === 'transport') return 'Route';
+    if (t === 'other_service' || t === 'other-services' || t === 'other') return 'Service';
+    return 'Country';
+  }
+
   function timeAgo(dateString: string): string {
     if (!dateString) return 'unknown';
     const now = new Date();
@@ -238,7 +267,7 @@
           {#each notifications as notif (notif.id)}
             {@const payload = parsePayload(notif)}
             {#if payload}
-              {@const isApproved = payload.status.toLowerCase() === 'success'}
+              {@const tone = getStatusTone(payload.status)}
               <div 
                 role="button"
                 tabindex="0"
@@ -248,9 +277,13 @@
               >
                 <!-- Status Icon -->
                 <div class="shrink-0 mt-0.5">
-                  {#if isApproved}
+                  {#if tone === 'approved'}
                     <div class="h-8 w-8 rounded-lg bg-green-500/10 text-green-600 flex items-center justify-center dark:bg-green-500/20 dark:text-green-400">
                       <CheckCircle2 class="h-4.5 w-4.5" />
+                    </div>
+                  {:else if tone === 'info'}
+                    <div class="h-8 w-8 rounded-lg bg-amber-500/10 text-amber-600 flex items-center justify-center dark:bg-amber-500/20 dark:text-amber-400">
+                      <Info class="h-4.5 w-4.5" />
                     </div>
                   {:else}
                     <div class="h-8 w-8 rounded-lg bg-red-500/10 text-red-600 flex items-center justify-center dark:bg-red-500/20 dark:text-red-400">
@@ -283,8 +316,30 @@
                   <p class="text-xs text-muted-foreground leading-relaxed pr-2">
                     {payload.message}
                   </p>
+                  {#if payload.applicantName || payload.headName || payload.country}
+                    <div class="grid grid-cols-1 gap-0.5 rounded-md bg-muted/40 border border-border/60 px-2.5 py-1.5 text-[10px] mt-1">
+                      {#if payload.applicantName}
+                        <div class="flex items-baseline gap-1.5 min-w-0">
+                          <span class="font-semibold text-muted-foreground shrink-0">Applicant:</span>
+                          <span class="font-semibold text-foreground truncate" title={payload.applicantName}>{payload.applicantName}</span>
+                        </div>
+                      {/if}
+                      {#if payload.headName}
+                        <div class="flex items-baseline gap-1.5 min-w-0">
+                          <span class="font-semibold text-muted-foreground shrink-0">Head:</span>
+                          <span class="font-semibold text-foreground truncate" title={payload.headName}>{payload.headName}</span>
+                        </div>
+                      {/if}
+                      {#if payload.country}
+                        <div class="flex items-baseline gap-1.5 min-w-0">
+                          <span class="font-semibold text-muted-foreground shrink-0">{getCountryLabel(payload.serviceType)}:</span>
+                          <span class="font-semibold text-foreground truncate" title={payload.country}>{payload.country}</span>
+                        </div>
+                      {/if}
+                    </div>
+                  {/if}
                   {#if payload.details}
-                    <div class="text-[10px] text-muted-foreground bg-muted/40 px-2 py-1 rounded font-medium truncate mt-1">
+                    <div class="text-[10px] text-muted-foreground bg-muted/40 px-2 py-1 rounded font-medium truncate mt-1" title={payload.details}>
                       {payload.details}
                     </div>
                   {/if}

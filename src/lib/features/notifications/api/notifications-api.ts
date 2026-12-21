@@ -19,6 +19,9 @@ export interface NotificationData {
   status: string;
   amount: number;
   details?: string;
+  applicantName?: string | null;
+  headName?: string | null;
+  country?: string | null;
   createdAt: string;
 }
 
