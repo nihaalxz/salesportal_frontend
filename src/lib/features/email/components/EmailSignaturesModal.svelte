@@ -1,11 +1,14 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
+  import { dev } from '$app/environment';
   import { Button } from '$lib/components/ui/button';
   import { Input } from '$lib/components/ui/input';
   import * as Alert from '$lib/components/ui/alert';
   import {
     AlertCircle,
     Check,
+    Clock,
+    Construction,
     Eye,
     Loader2,
     PenSquare,
@@ -556,6 +559,32 @@
       </button>
     </div>
 
+    {#if !dev}
+      <div class="p-8 sm:p-12 text-center space-y-5">
+        <div class="flex justify-center">
+          <div class="h-14 w-14 rounded-2xl bg-amber-500/10 border border-amber-500/25 flex items-center justify-center text-amber-600 dark:text-amber-400">
+            <Construction class="h-7 w-7" />
+          </div>
+        </div>
+        <div class="space-y-2">
+          <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 text-[11px] font-bold uppercase tracking-wider">
+            <Clock class="h-3 w-3" />
+            <span>Coming Soon</span>
+          </div>
+          <h4 class="text-xl font-bold tracking-tight text-foreground">
+            Email Signatures — Under Development
+          </h4>
+          <p class="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-md mx-auto">
+            Corporate email signature customization is currently under active development and will be available in production soon.
+          </p>
+        </div>
+        <div>
+          <Button type="button" variant="outline" size="sm" onclick={onClose} class="rounded-xl text-xs px-5 cursor-pointer">
+            Close
+          </Button>
+        </div>
+      </div>
+    {:else}
     <div class="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-[220px_1fr] overflow-hidden">
       <!-- Saved Signatures Sidebar -->
       <div class="border-b md:border-b-0 md:border-r border-border bg-muted/15 p-3 flex flex-col gap-2.5 overflow-y-auto max-h-52 md:max-h-none">
@@ -873,5 +902,6 @@
         </div>
       </form>
     </div>
+    {/if}
   </div>
 </div>

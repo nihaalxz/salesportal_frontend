@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { dev } from '$app/environment';
   import { page } from '$app/stores';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import { formatDateTime } from '$lib/formatters/date';
@@ -38,6 +39,7 @@
     AlertCircle,
     Plus,
     Check,
+    Clock,
     Sparkles
   } from 'lucide-svelte';
   import {
@@ -273,8 +275,12 @@
         smtpUseSsl = accountStatus.companyMailDefaults.smtpUseSsl;
       }
       if (accountStatus?.isConnected) {
-        await Promise.all([refreshFolders(), loadMessages(1), refreshSignatures()]);
-      } else {
+        if (dev) {
+          await Promise.all([refreshFolders(), loadMessages(1), refreshSignatures()]);
+        } else {
+          await Promise.all([refreshFolders(), loadMessages(1)]);
+        }
+      } else if (dev) {
         await refreshSignatures();
       }
     } catch (err: any) {
@@ -735,7 +741,12 @@
     {/if}
     <Button variant="outline" size="sm" onclick={() => showSignaturesModal = true} class="gap-1.5 text-xs cursor-pointer">
       <PenSquare class="h-3.5 w-3.5" />
-      <span>Signatures{signatures.length > 0 ? ` (${signatures.length})` : ''}</span>
+      <span>Signatures{#if dev && signatures.length > 0} ({signatures.length}){/if}</span>
+      {#if !dev}
+        <span class="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+          Coming Soon
+        </span>
+      {/if}
     </Button>
     {#if accountStatus?.isConnected}
       <Button variant="outline" size="sm" onclick={openAddAccount} class="gap-1.5 text-xs cursor-pointer">
@@ -1414,6 +1425,24 @@
         ></textarea>
 
         <!-- Email Signature Bar -->
+        {#if !dev}
+          <div class="rounded-lg border border-amber-500/30 bg-amber-500/5 px-3 py-2 flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2 text-xs text-muted-foreground">
+              <Clock class="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span class="font-semibold text-foreground">Email Signatures</span>
+              <span class="px-1.5 py-0.5 text-[10px] font-bold uppercase rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                Coming Soon — Under Development
+              </span>
+            </div>
+            <button
+              type="button"
+              onclick={() => showSignaturesModal = true}
+              class="text-[11px] font-semibold text-primary hover:underline cursor-pointer shrink-0"
+            >
+              Details
+            </button>
+          </div>
+        {:else}
         <div class="rounded-lg border border-border bg-muted/20 px-3 py-2 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0 flex-1">
@@ -1467,6 +1496,7 @@
             </div>
           {/if}
         </div>
+        {/if}
 
         {#if composeAttachments.length > 0}
           <div class="flex flex-wrap gap-1.5">
