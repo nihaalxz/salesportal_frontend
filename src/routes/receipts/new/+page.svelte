@@ -31,7 +31,7 @@
 
   let amountInput = $state('');
   const amount = $derived(parseFloat(amountInput) || 0);
-  let paymentMode = $state('cash'); // cash, online
+  let paymentMode = $state('online'); // online, cash
   let narration = $state('');
   let paymentProof = $state<string | null>(null);
   let paymentProofFile = $state<File | null>(null);
