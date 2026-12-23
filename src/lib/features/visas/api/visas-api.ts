@@ -362,6 +362,7 @@ export interface AiTrackedVisaItemDto {
   checkedByAi: boolean;
   lastAiCheckedAtUtc?: string | null;
   createdAtUtc?: string | null;
+  applicantWithPassports?: string | null;
 }
 
 export interface AiTrackedVisaSummaryCountsDto {
