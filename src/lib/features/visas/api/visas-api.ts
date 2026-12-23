@@ -1,4 +1,5 @@
-import { apiFetch } from '$lib/api/client';
+import { apiFetch, DEFAULT_BASE_URL } from '$lib/api/client';
+import { getStoredToken } from '$lib/auth/session';
 import type { components } from '$lib/api/generated/api-types';
 
 export type VisaApplicationSummary = components['schemas']['VisaApplicationSummaryResponse'] & {
@@ -112,3 +113,291 @@ export async function reuploadVisaDocuments(
     signal
   });
 }
+
+export type VisaStatusFreshness =
+  | 'Verified'
+  | 'Stale'
+  | 'Unknown'
+  | 'AwaitingOperatorConfirmation'
+  | 'TemporarilyUnavailable';
+
+export interface VisaApplicantStatusSummary {
+  applicantId: number;
+  fullName: string;
+  nationality?: string | null;
+  govtApplicationNo?: string | null;
+  governmentStatus: string;
+  governmentStatusSource?: string | null;
+  statusFreshness: VisaStatusFreshness | string;
+  lastVerifiedGovernmentStatusUtc?: string | null;
+  requiresManualReview: boolean;
+  missingDocuments: string[];
+}
+
+export interface VisaTimelineEntry {
+  timestampUtc: string;
+  eventType: string;
+  status: string;
+  sourceType: string;
+  verificationStatus: string;
+  details?: string | null;
+}
+
+export interface VisaConsolidatedStatusSummary {
+  applicationId: number;
+  applicationReference: string;
+  applicantName: string;
+  visaType?: string | null;
+  destinationCountry?: string | null;
+  paymentStatus: string;
+  processingStatus: string;
+  governmentApplicationNumber?: string | null;
+  governmentStatus: string;
+  governmentStatusSource?: string | null;
+  submissionDateUtc?: string | null;
+  assignedOperatorDisplayName?: string | null;
+  lastGovernmentPortalCheckUtc?: string | null;
+  lastVerifiedGovernmentStatusUtc?: string | null;
+  nextScheduledCheckUtc?: string | null;
+  missingDocuments: string[];
+  pendingFollowUpRequest?: string | null;
+  availableApprovedVisaDocument?: string | null;
+  rejectionReason?: string | null;
+  statusFreshness: VisaStatusFreshness | string;
+  operationsReachable: boolean;
+  freshnessNotice?: string | null;
+  applicants: VisaApplicantStatusSummary[];
+  timeline: VisaTimelineEntry[];
+}
+
+export interface VisaBatchStatusIndicator {
+  applicationId: number;
+  governmentApplicationNumber?: string | null;
+  governmentStatus: string;
+  statusFreshness: VisaStatusFreshness | string;
+  assignedOperatorDisplayName?: string | null;
+  lastVerifiedGovernmentStatusUtc?: string | null;
+  missingDocumentsCount: number;
+  hasApprovedVisaDocument: boolean;
+  operationsReachable: boolean;
+}
+
+export interface VisaReplyTemplateOption {
+  key: string;
+  label: string;
+}
+
+export interface VisaCustomerReplyResponse {
+  applicationId: number;
+  applicationReference: string;
+  templateKey: string;
+  templateLabel: string;
+  statusFreshness: string;
+  replyText: string;
+  verifiedFactsUsed: string[];
+  availableTemplates: VisaReplyTemplateOption[];
+}
+
+export async function getVisaStatusSummary(
+  id: number | string,
+  signal?: AbortSignal
+): Promise<VisaConsolidatedStatusSummary> {
+  return apiFetch<VisaConsolidatedStatusSummary>(`/api/sales/visas/${id}/status-summary`, { signal });
+}
+
+export async function getVisaStatusHistory(
+  id: number | string,
+  page = 1,
+  pageSize = 20,
+  signal?: AbortSignal
+): Promise<{ items: VisaTimelineEntry[]; page: number; pageSize: number; totalCount: number; totalPages: number }> {
+  return apiFetch(`/api/sales/visas/${id}/status-history`, {
+    params: { page, pageSize },
+    signal
+  });
+}
+
+export async function getVisaCustomerReply(
+  id: number | string,
+  template?: string,
+  signal?: AbortSignal
+): Promise<VisaCustomerReplyResponse> {
+  return apiFetch<VisaCustomerReplyResponse>(`/api/sales/visas/${id}/customer-reply`, {
+    params: template ? { template } : undefined,
+    signal
+  });
+}
+
+export async function getVisaBatchStatusSummaries(
+  ids: number[],
+  signal?: AbortSignal
+): Promise<VisaBatchStatusIndicator[]> {
+  const unique = Array.from(new Set(ids.filter((id) => Number.isFinite(id) && id > 0)));
+  if (unique.length === 0) return [];
+  return apiFetch<VisaBatchStatusIndicator[]>('/api/sales/visas/status-summaries', {
+    params: { ids: unique.join(',') },
+    signal
+  });
+}
+
+export interface LiveVisaProgressStepDto {
+  step: string;
+  status: string;
+  timestampUtc: string;
+}
+
+export interface LiveVisaStatusResponse {
+  success: boolean;
+  applicationId: number;
+  applicantId?: number | null;
+  documentNumber: string;
+  applicantName: string;
+  maskedPassportNumber: string;
+  governmentApplicationNumber?: string | null;
+  existingErpProcessingStatus: string;
+  existingErpGovernmentStatus: string;
+  hasStatusDiscrepancy: boolean;
+  lookupOutcome: string;
+  governmentStatus?: string | null;
+  governmentStatusText?: string | null;
+  source: string;
+  checkedAtUtc: string;
+  processingDurationMs: number;
+  verificationRequired: boolean;
+  identityMatched: boolean;
+  errorCode?: string | null;
+  userFriendlyMessage: string;
+  assistedPortalUrl?: string | null;
+  aiInterpretationNote?: string | null;
+  executedSteps: LiveVisaProgressStepDto[];
+}
+
+export async function checkLiveVisaStatus(
+  id: number | string,
+  applicantId?: number | null,
+  signal?: AbortSignal
+): Promise<LiveVisaStatusResponse> {
+  return apiFetch<LiveVisaStatusResponse>(`/api/sales/visas/${id}/live-status`, {
+    method: 'POST',
+    body: JSON.stringify({ applicantId: applicantId ?? null }),
+    signal
+  });
+}
+
+export async function streamLiveVisaStatus(
+  id: number | string,
+  applicantId: number | null | undefined,
+  onProgress: (step: LiveVisaProgressStepDto) => void,
+  signal?: AbortSignal
+): Promise<LiveVisaStatusResponse> {
+  const token = getStoredToken();
+  const baseUrl = DEFAULT_BASE_URL.replace(/\/+$/, '');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream'
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const resp = await fetch(`${baseUrl}/api/sales/visas/${id}/live-status/stream`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ applicantId: applicantId ?? null }),
+    signal
+  });
+
+  if (!resp.ok || !resp.body) {
+    return checkLiveVisaStatus(id, applicantId, signal);
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let finalResult: LiveVisaStatusResponse | null = null;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    let idx: number;
+    while ((idx = buffer.indexOf('\n\n')) !== -1) {
+      const raw = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+
+      let eventType = 'message';
+      const dataLines: string[] = [];
+      for (const line of raw.split('\n')) {
+        if (line.startsWith('event:')) eventType = line.slice(6).trim();
+        else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+      }
+      if (dataLines.length === 0) continue;
+
+      try {
+        const parsed = JSON.parse(dataLines.join('\n'));
+        if (eventType === 'progress') {
+          onProgress(parsed as LiveVisaProgressStepDto);
+        } else if (eventType === 'complete') {
+          finalResult = parsed as LiveVisaStatusResponse;
+        }
+      } catch {
+        // Ignore malformed fragment
+      }
+    }
+  }
+
+  return finalResult ?? checkLiveVisaStatus(id, applicantId, signal);
+}
+
+export interface AiTrackedVisaItemDto {
+  applicationId: number;
+  documentNumber: string;
+  headName: string;
+  clientType: string;
+  applicantNames: string;
+  applicantCount: number;
+  visaPackageName?: string | null;
+  countryName: string;
+  processingStatus: string;
+  aiGovernmentStatus: string;
+  checkedByAi: boolean;
+  lastAiCheckedAtUtc?: string | null;
+  createdAtUtc?: string | null;
+}
+
+export interface AiTrackedVisaSummaryCountsDto {
+  totalTracked: number;
+  approvedCount: number;
+  rejectedCount: number;
+  printedCount?: number;
+}
+
+export interface AiTrackedVisaListResponse {
+  items: AiTrackedVisaItemDto[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  operationsReachable: boolean;
+  summary: AiTrackedVisaSummaryCountsDto;
+}
+
+export type SystemTrackedVisaItemDto = AiTrackedVisaItemDto;
+export type SystemTrackedVisaSummaryCountsDto = AiTrackedVisaSummaryCountsDto;
+export type SystemTrackedVisaListResponse = AiTrackedVisaListResponse;
+
+export async function getSystemTrackedVisas(
+  params: { aiStatus?: string; searchTerm?: string; page?: number; pageSize?: number } = {},
+  signal?: AbortSignal
+): Promise<SystemTrackedVisaListResponse> {
+  return apiFetch<SystemTrackedVisaListResponse>('/api/sales/visas/system-tracked', {
+    params: {
+      aiStatus: params.aiStatus || undefined,
+      searchTerm: params.searchTerm || undefined,
+      page: params.page ?? 1,
+      pageSize: params.pageSize ?? 20
+    },
+    signal
+  });
+}
+
+export const getAiTrackedVisas = getSystemTrackedVisas;

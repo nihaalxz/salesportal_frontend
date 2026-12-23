@@ -22,6 +22,7 @@
     switch (formattedStatus) {
       case 'paid':
       case 'approved':
+      case 'printed':
       case 'completed':
       case 'converted':
       case 'success':
@@ -50,6 +51,14 @@
       case 'under_review':
       case 'under review':
         return { variant: 'warning' as const, label: 'Under Review' };
+      case 'under_processing':
+      case 'under processing':
+      case 'awaiting_payment':
+      case 'awaiting payment':
+      case 'additional_documents_required':
+      case 'additional documents required':
+      case 'submitted / pending':
+        return { variant: 'warning' as const, label: formatLabel(status || 'Processing') };
       case 'operator_work_complete':
       case 'operator work complete':
         return { variant: 'warning' as const, label: 'Operator Work Complete' };
@@ -64,6 +73,7 @@
       case 'deal cancelled':
       case 'failed':
       case 'rejected':
+      case 'expired':
       case 'overdue':
         return { variant: 'destructive' as const, label: formatLabel(status || 'Failed') };
       default:

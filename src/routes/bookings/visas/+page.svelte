@@ -4,6 +4,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
+  import TexasAiAssistantDrawer from '$lib/features/visas/components/TexasAiAssistantDrawer.svelte';
   import { formatDateOnly, formatDateTime } from '$lib/formatters/date';
   import { getVisaApplications, type VisaApplicationSummary } from '$lib/features/visas/api/visas-api';
   import { Button } from '$lib/components/ui/button';
@@ -95,8 +96,9 @@
       }, abortController.signal);
 
       if (!abortController.signal.aborted) {
+        const items = response.items || [];
         data = {
-          items: response.items || [],
+          items,
           totalCount: response.totalCount || 0,
           totalPages: response.totalPages || 1
         };
@@ -220,6 +222,7 @@
             <option value="operator work complete">Operator Work Complete</option>
             <option value="govt portal processing">Govt Portal Processing</option>
             <option value="approved">Approved</option>
+            <option value="printed">Printed</option>
             <option value="completed">Completed</option>
             <option value="rejected">Rejected</option>
             <option value="cancelled">Cancelled</option>
@@ -411,3 +414,5 @@
     </div>
   {/if}
 {/if}
+
+<TexasAiAssistantDrawer />

@@ -16,7 +16,8 @@ import {
   Mail,
   Layers,
   CalendarOff,
-  Route
+  Route,
+  Bot
 } from 'lucide-svelte';
 import type { Component } from 'svelte';
 
@@ -147,6 +148,13 @@ export const navigationConfig: NavItem[] = [
         shortcut: 'F8'
       }
     ]
+  },
+  {
+    label: 'System Tracked Visas',
+    route: '/bookings/system-tracked-visas',
+    icon: Bot,
+    permission: 'read:bookings',
+    colorClass: 'text-emerald-500 dark:text-emerald-400'
   },
   {
     label: 'Disputes & Chargebacks',

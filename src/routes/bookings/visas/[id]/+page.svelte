@@ -5,6 +5,8 @@
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
   import { getVisaApplicationById, getVisaCountries, getVisaPackages, reuploadVisaDocuments, type VisaApplicationDetail, type VisaCountryMaster, type VisaPackageMaster, type ApplicantDocReuploadPayload } from '$lib/features/visas/api/visas-api';
+  import LiveVisaCheckModal from '$lib/features/visas/components/LiveVisaCheckModal.svelte';
+  import TexasAiAssistantDrawer from '$lib/features/visas/components/TexasAiAssistantDrawer.svelte';
   import { getHeadById } from '$lib/features/heads/api/heads-api';
   import { getSuppliers, getBanks, type SupplierResponse, type BankResponse } from '$lib/features/receipts/api/receipts-api';
   import { Button } from '$lib/components/ui/button';
@@ -21,6 +23,7 @@
     Users,
     Download,
     Eye,
+    Globe,
     Printer,
     RotateCcw,
     Mail
@@ -38,6 +41,7 @@
   let banks = $state<BankResponse[]>([]);
   let visaCountries = $state<VisaCountryMaster[]>([]);
   let visaPackages = $state<VisaPackageMaster[]>([]);
+  let showDetailLiveModal = $state(false);
 
   let isRejected = $derived(booking?.processingStatus?.toLowerCase() === 'rejected');
   let rejectionFee = $derived((booking as any)?.rejectionFee ?? 0);
@@ -276,10 +280,18 @@
 </script>
 
 <PageHeader title={booking ? `Visa Application ${booking.documentNumber}` : 'Visa Application Details'} description="Review visa package request, applicant files, and payment status.">
-  <Button onclick={() => goto('/bookings/visas')} variant="outline" size="sm" class="gap-1.5">
-    <ChevronLeft class="h-4 w-4" />
-    <span>Back to List</span>
-  </Button>
+  <div class="flex items-center gap-2">
+    {#if booking}
+      <Button onclick={() => (showDetailLiveModal = true)} variant="secondary" size="sm" class="gap-1.5 cursor-pointer">
+        <Globe class="h-4 w-4 text-primary" />
+        <span>Check Live Government Status</span>
+      </Button>
+    {/if}
+    <Button onclick={() => goto('/bookings/visas')} variant="outline" size="sm" class="gap-1.5">
+      <ChevronLeft class="h-4 w-4" />
+      <span>Back to List</span>
+    </Button>
+  </div>
 </PageHeader>
 
 {#if error}
@@ -819,4 +831,24 @@
       </div>
     </div>
   </div>
+{/if}
+
+<TexasAiAssistantDrawer
+  contextApplicationId={booking?.id ?? null}
+  contextDocumentNumber={(booking as any)?.documentNumber ?? null}
+/>
+
+{#if booking}
+  <LiveVisaCheckModal
+    open={showDetailLiveModal}
+    applicationId={booking.id ?? bookingId ?? ''}
+    documentNumber={(booking as any)?.documentNumber ?? null}
+    applicants={(booking.applicants ?? []).map((a) => ({
+      applicantId: Number(a.id),
+      fullName: [a.prefix, a.fName, a.lName].filter(Boolean).join(' ') || `Applicant #${a.id}`,
+      govtApplicationNo: (a as any).visaAppId || (a as any).govtFeeReference || null,
+      passportNo: (a as any).passportNo ?? null
+    }))}
+    onClose={() => (showDetailLiveModal = false)}
+  />
 {/if}
