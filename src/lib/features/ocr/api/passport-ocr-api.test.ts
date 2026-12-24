@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { extractPassportData, getPassportOcrStatus } from './passport-ocr-api';
+import {
+  extractPassportData,
+  formatFriendlyOcrError,
+  getPassportOcrStatus,
+  isTransientOcrError
+} from './passport-ocr-api';
 
 describe('passport-ocr-api', () => {
   beforeEach(() => {
@@ -61,5 +66,16 @@ describe('passport-ocr-api', () => {
     expect(res.mrzVerified).toBe(true);
     expect(fetchSpy.mock.calls[0][1]?.method).toBe('POST');
     expect(fetchSpy.mock.calls[0][1]?.body).toBeInstanceOf(FormData);
+  });
+
+  it('classifies transient 503/429 OCR errors and formats friendly messages without exposing raw 503', () => {
+    const busyErr = { status: 503, detail: 'Model overloaded (high demand)' };
+    expect(isTransientOcrError(busyErr)).toBe(true);
+    expect(formatFriendlyOcrError(busyErr)).toContain('Retry');
+    expect(formatFriendlyOcrError(busyErr)).not.toContain('503');
+
+    const badDocErr = { status: 400, detail: 'The uploaded document does not appear to be a passport.' };
+    expect(isTransientOcrError(badDocErr)).toBe(false);
+    expect(formatFriendlyOcrError(badDocErr)).toContain('does not appear to be a passport');
   });
 });

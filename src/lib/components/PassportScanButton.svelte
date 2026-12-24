@@ -1,7 +1,12 @@
 <script lang="ts">
-  import { ScanLine, Loader2, CheckCircle2, AlertTriangle, AlertCircle, Eye, X, ExternalLink } from 'lucide-svelte';
+  import { ScanLine, Loader2, CheckCircle2, AlertTriangle, AlertCircle, Eye, X, ExternalLink, RotateCw } from 'lucide-svelte';
   import { Button } from '$lib/components/ui/button';
-  import { extractPassportData, type PassportOcrResult } from '$lib/features/ocr/api/passport-ocr-api';
+  import {
+    extractPassportData,
+    formatFriendlyOcrError,
+    isTransientOcrError,
+    type PassportOcrResult
+  } from '$lib/features/ocr/api/passport-ocr-api';
 
   interface Props {
     label?: string;
@@ -19,7 +24,9 @@
 
   let fileInput = $state<HTMLInputElement | null>(null);
   let scanning = $state(false);
+  let statusNotice = $state('');
   let errorMsg = $state('');
+  let canRetry = $state(false);
   let lastResult = $state<PassportOcrResult | null>(null);
   let scannedFile = $state<File | null>(null);
   let showPreview = $state(false);
@@ -43,25 +50,44 @@
     };
   });
 
+  async function runScan(chosen: File) {
+    scannedFile = chosen;
+    scanning = true;
+    statusNotice = '';
+    errorMsg = '';
+    canRetry = false;
+
+    const maxClientAttempts = 2;
+    for (let attempt = 1; attempt <= maxClientAttempts; attempt++) {
+      try {
+        const res = await extractPassportData(chosen);
+        lastResult = res;
+        statusNotice = '';
+        onExtract(res, chosen);
+        scanning = false;
+        return;
+      } catch (err: any) {
+        if (attempt < maxClientAttempts && isTransientOcrError(err)) {
+          statusNotice = 'Scanner busy — retrying...';
+          await new Promise((r) => setTimeout(r, 1200));
+          continue;
+        }
+        lastResult = null;
+        statusNotice = '';
+        errorMsg = formatFriendlyOcrError(err);
+        canRetry = isTransientOcrError(err);
+      }
+    }
+
+    scanning = false;
+  }
+
   async function handleFileChange(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
     const chosen = input.files?.[0];
     input.value = '';
     if (!chosen) return;
-
-    scannedFile = chosen;
-    scanning = true;
-    errorMsg = '';
-    try {
-      const res = await extractPassportData(chosen);
-      lastResult = res;
-      onExtract(res, chosen);
-    } catch (err: any) {
-      lastResult = null;
-      errorMsg = err?.detail || err?.message || 'Unable to read passport file.';
-    } finally {
-      scanning = false;
-    }
+    await runScan(chosen);
   }
 </script>
 
@@ -100,7 +126,7 @@
       >
         {#if scanning}
           <Loader2 class="h-3 w-3 animate-spin" />
-          <span>Scanning...</span>
+          <span>{statusNotice || 'Scanning...'}</span>
         {:else}
           <ScanLine class="h-3 w-3" />
           <span>{label}</span>
@@ -108,7 +134,19 @@
       </Button>
     </div>
     {#if errorMsg}
-      <span class="text-[10px] text-destructive max-w-[220px] text-right">{errorMsg}</span>
+      <div class="inline-flex items-center gap-1.5 justify-end flex-wrap">
+        <span class="text-[10px] text-destructive max-w-[220px] text-right">{errorMsg}</span>
+        {#if canRetry && activeFile && !scanning}
+          <button
+            type="button"
+            onclick={() => activeFile && runScan(activeFile)}
+            class="inline-flex items-center gap-1 text-[10px] font-semibold text-primary hover:underline cursor-pointer"
+          >
+            <RotateCw class="h-2.5 w-2.5" />
+            <span>Retry</span>
+          </button>
+        {/if}
+      </div>
     {:else if lastResult}
       <span class="text-[10px] inline-flex items-center gap-1 {lastResult.mrzVerified ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">
         {#if lastResult.mrzVerified}
@@ -173,7 +211,7 @@
         >
           {#if scanning}
             <Loader2 class="h-3.5 w-3.5 animate-spin" />
-            <span>Reading Passport...</span>
+            <span>{statusNotice || 'Reading Passport...'}</span>
           {:else}
             <ScanLine class="h-3.5 w-3.5" />
             <span>{label}</span>
@@ -183,9 +221,23 @@
     </div>
 
     {#if errorMsg}
-      <div class="flex items-start gap-1.5 text-[11px] text-destructive bg-destructive/10 border border-destructive/20 rounded px-2.5 py-1.5">
-        <AlertCircle class="h-3.5 w-3.5 shrink-0 mt-0.5" />
-        <span>{errorMsg}</span>
+      <div class="flex items-center justify-between gap-2 text-[11px] text-destructive bg-destructive/10 border border-destructive/20 rounded px-2.5 py-1.5">
+        <div class="flex items-start gap-1.5 min-w-0">
+          <AlertCircle class="h-3.5 w-3.5 shrink-0 mt-0.5" />
+          <span>{errorMsg}</span>
+        </div>
+        {#if canRetry && activeFile && !scanning}
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onclick={() => activeFile && runScan(activeFile)}
+            class="h-6 px-2 text-[11px] gap-1 shrink-0 bg-background border-destructive/30 text-foreground hover:bg-muted"
+          >
+            <RotateCw class="h-3 w-3" />
+            <span>Retry Scan</span>
+          </Button>
+        {/if}
       </div>
     {/if}
 
