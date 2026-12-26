@@ -1,14 +1,15 @@
 <script lang="ts">
   import { browser } from '$app/environment';
+  import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
-  import { authState } from '$lib/auth/session';
   import PageHeader from '$lib/components/PageHeader.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
   import KpiCard from '$lib/features/dashboard/components/KpiCard.svelte';
   import { formatDateOnly, formatDateTime } from '$lib/formatters/date';
   import {
     getSystemTrackedVisas,
+    updateVisaSharedToCustomer,
     type SystemTrackedVisaItemDto,
     type SystemTrackedVisaListResponse
   } from '$lib/features/visas/api/visas-api';
@@ -19,11 +20,13 @@
   import * as Alert from '$lib/components/ui/alert';
   import {
     AlertCircle,
+    AlertTriangle,
     Bot,
     Check,
     CheckCircle2,
     ChevronLeft,
     ChevronRight,
+    Clock,
     Copy,
     Eye,
     Printer,
@@ -32,58 +35,184 @@
     XCircle
   } from 'lucide-svelte';
 
+  type TrackedTab = 'Approved' | 'Printed' | 'Rejected' | 'all';
+
+  function resolveTab(rawStatus: string | null): TrackedTab {
+    const norm = (rawStatus || '').trim().toLowerCase();
+    if (norm === 'printed') return 'Printed';
+    if (norm === 'rejected') return 'Rejected';
+    if (norm === 'all') return 'all';
+    return 'Approved';
+  }
+
   let currentPage = $derived(Number(page.url.searchParams.get('page') || '1'));
   let pageSize = $derived(Number(page.url.searchParams.get('pageSize') || '20'));
-  let statusFilter = $derived(page.url.searchParams.get('status') || '');
+  let activeTab = $derived<TrackedTab>(resolveTab(page.url.searchParams.get('status')));
   let searchTerm = $derived(page.url.searchParams.get('searchTerm') || '');
 
   let searchInput = $state(page.url.searchParams.get('searchTerm') || '');
   let loading = $state(true);
   let error = $state<any>(null);
+  let shareError = $state<string | null>(null);
   let data = $state<SystemTrackedVisaListResponse | null>(null);
   let abortController: AbortController | null = null;
+
+  // Dynamic per-row saving state for Shared to Customer
+  let savingSharedIds = $state<Record<number, boolean>>({});
+  let copiedId = $state<number | null>(null);
+  let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+
+  // Live 60s clock tick for 30-day Approved print expiry countdown
+  let nowMs = $state(Date.now());
+  let timerInterval: ReturnType<typeof setInterval> | null = null;
+
+  onMount(() => {
+    timerInterval = setInterval(() => {
+      nowMs = Date.now();
+    }, 60_000);
+  });
+
+  onDestroy(() => {
+    if (timerInterval) clearInterval(timerInterval);
+    if (copyTimeout) clearTimeout(copyTimeout);
+  });
 
   // Mobile KPI carousel state
   let carouselEl = $state<HTMLDivElement | null>(null);
   let activeSlide = $state(0);
   const TOTAL_KPI_SLIDES = 4;
 
-  // "Shared to Customer" personal checklist (localStorage, zero DB mutations)
-  let sharedMap = $state<Record<string, boolean>>({});
-  let copiedId = $state<number | null>(null);
-  let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+  const MS_PER_HOUR = 3_600_000;
+  const MS_PER_DAY = 86_400_000;
 
-  const storageKey = $derived(
-    `tx_sales_system_tracked_shared_v1_${$authState.user?.id ?? 'default'}`
-  );
-
-  $effect(() => {
-    if (!browser) return;
-    try {
-      const raw = localStorage.getItem(storageKey);
-      sharedMap = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
-    } catch {
-      sharedMap = {};
-    }
-  });
-
-  function isSharedToCustomer(applicationId: number): boolean {
-    return Boolean(sharedMap[String(applicationId)]);
+  interface PrintCountdown {
+    tone: 'expired' | 'urgent' | 'warning' | 'ok';
+    label: string;
+    sublabel: string;
+    badgeClass: string;
   }
 
-  function toggleSharedToCustomer(applicationId: number) {
-    const key = String(applicationId);
-    const next = { ...sharedMap, [key]: !sharedMap[key] };
-    if (!next[key]) {
-      delete next[key];
+  function getPrintDeadlineMs(item: SystemTrackedVisaItemDto): number | null {
+    if (item.printDeadlineUtc) {
+      const parsed = Date.parse(item.printDeadlineUtc);
+      if (!Number.isNaN(parsed)) return parsed;
     }
-    sharedMap = next;
-    if (browser) {
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } catch {
-        // Ignore storage quota errors
+    if (item.approvedAtUtc) {
+      const approved = Date.parse(item.approvedAtUtc);
+      if (!Number.isNaN(approved)) return approved + 30 * MS_PER_DAY;
+    }
+    return null;
+  }
+
+  function getPrintCountdown(item: SystemTrackedVisaItemDto, currentNowMs: number): PrintCountdown | null {
+    if (item.aiGovernmentStatus !== 'Approved') return null;
+    const deadlineMs = getPrintDeadlineMs(item);
+    if (deadlineMs == null) return null;
+
+    const diffMs = deadlineMs - currentNowMs;
+    const dueStr = formatDateOnly(new Date(deadlineMs).toISOString());
+
+    if (diffMs <= 0) {
+      const expiredDays = Math.max(0, Math.floor(Math.abs(diffMs) / MS_PER_DAY));
+      return {
+        tone: 'expired',
+        label: expiredDays === 0 ? 'Expired today' : `Expired ${expiredDays}d ago`,
+        sublabel: `30d print limit passed (${dueStr})`,
+        badgeClass: 'border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+      };
+    }
+
+    const daysLeft = Math.floor(diffMs / MS_PER_DAY);
+    const hoursLeft = Math.floor((diffMs % MS_PER_DAY) / MS_PER_HOUR);
+
+    if (diffMs <= 2 * MS_PER_DAY) {
+      return {
+        tone: 'urgent',
+        label: daysLeft > 0 ? `${daysLeft}d ${hoursLeft}h left` : `${Math.max(1, hoursLeft)}h left to print`,
+        sublabel: `Urgent · Expires ${dueStr}`,
+        badgeClass: 'border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+      };
+    }
+
+    if (diffMs <= 7 * MS_PER_DAY) {
+      return {
+        tone: 'warning',
+        label: `${daysLeft}d ${hoursLeft}h left`,
+        sublabel: `Print by ${dueStr}`,
+        badgeClass: 'border-amber-500/50 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+      };
+    }
+
+    return {
+      tone: 'ok',
+      label: `${daysLeft}d ${hoursLeft}h left`,
+      sublabel: `Print by ${dueStr}`,
+      badgeClass: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+    };
+  }
+
+  async function toggleSharedToCustomer(item: SystemTrackedVisaItemDto) {
+    if (!data || savingSharedIds[item.applicationId]) return;
+    const prevValue = Boolean(item.sharedToCustomer);
+    const prevTimestamp = item.sharedToCustomerAtUtc ?? null;
+    const nextValue = !prevValue;
+    const nowIso = nextValue ? new Date().toISOString() : null;
+
+    shareError = null;
+    savingSharedIds = { ...savingSharedIds, [item.applicationId]: true };
+
+    // Optimistic update on current response
+    const currentShared = data.summary.sharedCount ?? data.items.filter((i) => i.sharedToCustomer).length;
+    data = {
+      ...data,
+      summary: {
+        ...data.summary,
+        sharedCount: Math.max(0, currentShared + (nextValue ? 1 : -1))
+      },
+      items: data.items.map((row) =>
+        row.applicationId === item.applicationId
+          ? { ...row, sharedToCustomer: nextValue, sharedToCustomerAtUtc: nowIso }
+          : row
+      )
+    };
+
+    try {
+      const updated = await updateVisaSharedToCustomer(item.applicationId, nextValue);
+      if (data) {
+        data = {
+          ...data,
+          items: data.items.map((row) =>
+            row.applicationId === item.applicationId
+              ? {
+                  ...row,
+                  sharedToCustomer: updated.sharedToCustomer,
+                  sharedToCustomerAtUtc: updated.sharedToCustomerAtUtc ?? null
+                }
+              : row
+          )
+        };
       }
+    } catch (err: any) {
+      shareError = err?.message || 'Unable to save Shared to Customer status. Please try again.';
+      // Revert optimistic update
+      if (data) {
+        data = {
+          ...data,
+          summary: {
+            ...data.summary,
+            sharedCount: currentShared
+          },
+          items: data.items.map((row) =>
+            row.applicationId === item.applicationId
+              ? { ...row, sharedToCustomer: prevValue, sharedToCustomerAtUtc: prevTimestamp }
+              : row
+          )
+        };
+      }
+    } finally {
+      const nextSaving = { ...savingSharedIds };
+      delete nextSaving[item.applicationId];
+      savingSharedIds = nextSaving;
     }
   }
 
@@ -150,6 +279,10 @@
     goto(`?${params.toString()}`, { keepFocus: true, noScroll: true });
   }
 
+  function switchTab(tab: TrackedTab) {
+    updateFilters({ status: tab, page: 1 });
+  }
+
   async function loadData() {
     if (abortController) abortController.abort();
     abortController = new AbortController();
@@ -159,7 +292,7 @@
     try {
       const res = await getSystemTrackedVisas(
         {
-          aiStatus: statusFilter || undefined,
+          aiStatus: activeTab,
           searchTerm: searchTerm || undefined,
           page: currentPage,
           pageSize
@@ -192,7 +325,7 @@
   $effect(() => {
     void currentPage;
     void pageSize;
-    void statusFilter;
+    void activeTab;
     void searchTerm;
     void loadData();
     return () => {
@@ -202,11 +335,14 @@
 
   const totalTracked = $derived(data?.summary.totalTracked ?? 0);
   const approvedCount = $derived(data?.summary.approvedCount ?? 0);
+  const pendingPrintCount = $derived(
+    data?.summary.pendingPrintCount ?? Math.max(0, approvedCount - (data?.summary.printedCount ?? 0))
+  );
   const printedCount = $derived(data?.summary.printedCount ?? 0);
   const rejectedCount = $derived(data?.summary.rejectedCount ?? 0);
-  const sharedPageCount = $derived(
-    (data?.items ?? []).filter((item) => Boolean(sharedMap[String(item.applicationId)])).length
-  );
+  const sharedCount = $derived(data?.summary.sharedCount ?? 0);
+  const expiringSoonCount = $derived(data?.summary.expiringSoonCount ?? 0);
+  const showDeadlineColumn = $derived(activeTab === 'Approved' || activeTab === 'all');
 </script>
 
 <PageHeader
@@ -230,7 +366,7 @@
     tone="indigo"
     variant="area"
     series={[14, 22, 19, 28, 34, 40, Math.max(12, totalTracked)]}
-    deltaText={sharedPageCount > 0 ? `${sharedPageCount} marked shared on page` : 'Auto-verified results'}
+    deltaText={sharedCount > 0 ? `${sharedCount} shared to customer` : 'Auto-verified results'}
     deltaDirection={totalTracked > 0 ? 'up' : 'neutral'}
   >
     {#snippet icon()}
@@ -245,20 +381,20 @@
 {#snippet kpiApproved()}
   <KpiCard
     id="sys-tracked-approved"
-    title="System Approved"
-    subtitle="Incl. Final Printed"
-    infoText="Bahrain visas verified as Approved on the eVisa portal (payment required or already printed)."
+    title="Approved · Pending Print"
+    subtitle="30-day print window"
+    infoText="Bahrain visas approved on the eVisa portal and awaiting payment/printing within the 30-day limit."
     tone="emerald"
     variant="bars"
-    series={[10, 18, 24, 20, 30, 36, Math.max(10, approvedCount)]}
-    deltaText={totalTracked > 0 ? `${Math.round((approvedCount / totalTracked) * 100)}% of tracked` : 'Ready for customer update'}
-    deltaDirection={approvedCount > 0 ? 'up' : 'neutral'}
+    series={[10, 18, 24, 20, 30, 36, Math.max(10, pendingPrintCount)]}
+    deltaText={expiringSoonCount > 0 ? `${expiringSoonCount} due within 7 days` : 'Within 30-day window'}
+    deltaDirection={expiringSoonCount > 0 ? 'down' : pendingPrintCount > 0 ? 'up' : 'neutral'}
   >
     {#snippet icon()}
       <CheckCircle2 class="h-5 w-5" />
     {/snippet}
     {#snippet value()}
-      {approvedCount}
+      {pendingPrintCount}
     {/snippet}
   </KpiCard>
 {/snippet}
@@ -370,11 +506,99 @@
   </div>
 </div>
 
-<!-- Filters -->
+<!-- Separate Tab Sections for Approved, Printed, Rejected (+ All) -->
+<div
+  class="mb-4 flex flex-wrap items-center gap-2 border-b border-border pb-3"
+  role="tablist"
+  aria-label="Visa Status Sections"
+>
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeTab === 'Approved'}
+    onclick={() => switchTab('Approved')}
+    class="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors cursor-pointer {activeTab === 'Approved'
+      ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shadow-xs'
+      : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted/40'}"
+  >
+    <CheckCircle2 class="h-3.5 w-3.5" />
+    <span>Approved (Print Due)</span>
+    <span class="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-mono">{pendingPrintCount}</span>
+    {#if expiringSoonCount > 0}
+      <span class="inline-flex items-center gap-1 rounded-full bg-rose-600 text-white px-2 py-0.5 text-[10px] font-bold">
+        <Clock class="h-2.5 w-2.5" />
+        {expiringSoonCount} soon
+      </span>
+    {/if}
+  </button>
+
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeTab === 'Printed'}
+    onclick={() => switchTab('Printed')}
+    class="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors cursor-pointer {activeTab === 'Printed'
+      ? 'border-sky-500/50 bg-sky-500/15 text-sky-700 dark:text-sky-300 shadow-xs'
+      : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted/40'}"
+  >
+    <Printer class="h-3.5 w-3.5" />
+    <span>Printed</span>
+    <span class="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-mono">{printedCount}</span>
+  </button>
+
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeTab === 'Rejected'}
+    onclick={() => switchTab('Rejected')}
+    class="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors cursor-pointer {activeTab === 'Rejected'
+      ? 'border-rose-500/50 bg-rose-500/15 text-rose-700 dark:text-rose-300 shadow-xs'
+      : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted/40'}"
+  >
+    <XCircle class="h-3.5 w-3.5" />
+    <span>Rejected</span>
+    <span class="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-mono">{rejectedCount}</span>
+  </button>
+
+  <button
+    type="button"
+    role="tab"
+    aria-selected={activeTab === 'all'}
+    onclick={() => switchTab('all')}
+    class="inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold border transition-colors cursor-pointer {activeTab === 'all'
+      ? 'border-primary/50 bg-primary/10 text-primary shadow-xs'
+      : 'border-border bg-card text-muted-foreground hover:text-foreground hover:bg-muted/40'}"
+  >
+    <Bot class="h-3.5 w-3.5" />
+    <span>All Tracked</span>
+    <span class="rounded-full bg-background/80 px-2 py-0.5 text-[11px] font-mono">{totalTracked}</span>
+  </button>
+</div>
+
+<!-- 30-Day Print Expiry Reminder inside Approved Tab -->
+{#if activeTab === 'Approved' && data}
+  {#if expiringSoonCount > 0}
+    <Alert.Root class="mb-4 border-rose-500/40 bg-rose-500/10">
+      <AlertTriangle class="h-4 w-4 text-rose-600" />
+      <Alert.Description class="text-xs text-foreground">
+        <strong>30-Day Print Deadline Reminder:</strong> {expiringSoonCount} approved visa{expiringSoonCount === 1 ? ' has' : 's have'} <strong>7 days or less</strong> remaining (or expired) in the 30-day printing window. Complete printing before portal approval expires.
+      </Alert.Description>
+    </Alert.Root>
+  {:else if pendingPrintCount > 0}
+    <Alert.Root class="mb-4 border-amber-500/30 bg-amber-500/10">
+      <Clock class="h-4 w-4 text-amber-600" />
+      <Alert.Description class="text-xs text-foreground">
+        <strong>30-Day Printing Rule:</strong> Bahrain eVisa approvals allow <strong>30 days</strong> from approval date to complete payment &amp; print before expiring. Visas below are ordered by soonest deadline first.
+      </Alert.Description>
+    </Alert.Root>
+  {/if}
+{/if}
+
+<!-- Search Bar -->
 <Card class="bg-card border-border mb-6">
   <CardContent class="p-4">
-    <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-      <div class="md:col-span-6 space-y-1">
+    <div class="flex flex-col sm:flex-row gap-3 sm:items-end justify-between">
+      <div class="flex-1 space-y-1">
         <label for="systemTrackedSearch" class="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Search</label>
         <div class="relative">
           <Search class="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
@@ -389,37 +613,20 @@
         </div>
       </div>
 
-      <div class="md:col-span-3 space-y-1">
-        <label for="systemStatusSelect" class="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">System Checked Result</label>
-        <select
-          id="systemStatusSelect"
-          value={statusFilter}
-          onchange={(e) => updateFilters({ status: e.currentTarget.value })}
-          class="w-full text-xs bg-background border border-border rounded px-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer"
+      {#if searchTerm}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onclick={() => {
+            searchInput = '';
+            updateFilters({ searchTerm: undefined });
+          }}
+          class="text-xs cursor-pointer self-start sm:self-end"
         >
-          <option value="">Approved, Printed &amp; Rejected</option>
-          <option value="Approved">Approved Only</option>
-          <option value="Printed">Printed Only</option>
-          <option value="Rejected">Rejected Only</option>
-        </select>
-      </div>
-
-      <div class="md:col-span-3 flex justify-end gap-2">
-        {#if statusFilter || searchTerm}
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onclick={() => {
-              searchInput = '';
-              updateFilters({ status: undefined, searchTerm: undefined });
-            }}
-            class="text-xs cursor-pointer"
-          >
-            Clear Filters
-          </Button>
-        {/if}
-      </div>
+          Clear Search
+        </Button>
+      {/if}
     </div>
   </CardContent>
 </Card>
@@ -430,6 +637,13 @@
     <Alert.Description class="text-xs text-foreground">
       Operations verification service is temporarily unreachable. Showing confirmed records once reconnected.
     </Alert.Description>
+  </Alert.Root>
+{/if}
+
+{#if shareError}
+  <Alert.Root variant="destructive" class="mb-4">
+    <AlertCircle class="h-4 w-4" />
+    <Alert.Description class="text-xs">{shareError}</Alert.Description>
   </Alert.Root>
 {/if}
 
@@ -452,9 +666,15 @@
     <div class="border border-dashed border-border rounded-lg p-12 text-center flex flex-col items-center justify-center gap-3">
       <Bot class="h-10 w-10 text-muted-foreground/30" />
       <div>
-        <p class="text-sm font-semibold text-muted-foreground">No system-checked Approved, Printed, or Rejected Bahrain visas found</p>
+        <p class="text-sm font-semibold text-muted-foreground">
+          No {activeTab === 'all' ? 'Approved, Printed, or Rejected' : activeTab} Bahrain visas found
+        </p>
         <p class="text-xs text-muted-foreground/70 mt-1">
-          Bahrain visas checked automatically by the system will appear here once Approved, Printed, or Rejected.
+          {activeTab === 'Approved'
+            ? 'Approved Bahrain visas awaiting printing will appear here with a 30-day expiry timer.'
+            : activeTab === 'Printed'
+              ? "Visas marked 'Please print your Visa.' on evisa.gov.bh will appear in this section."
+              : 'Bahrain visas matching this section will appear here automatically once verified by the system.'}
         </p>
       </div>
     </div>
@@ -462,8 +682,10 @@
     <!-- Mobile Card List View -->
     <div class="md:hidden space-y-3">
       {#each data.items as item (item.applicationId)}
-        {@const shared = isSharedToCustomer(item.applicationId)}
+        {@const shared = Boolean(item.sharedToCustomer)}
+        {@const savingShare = Boolean(savingSharedIds[item.applicationId])}
         {@const isCopied = copiedId === item.applicationId}
+        {@const countdown = getPrintCountdown(item, nowMs)}
         <Card class="border {shared ? 'border-emerald-500/40 bg-emerald-500/[0.03]' : 'border-border bg-card'}">
           <CardContent class="p-4 space-y-3">
             <div class="flex items-start justify-between gap-2">
@@ -477,6 +699,16 @@
               </button>
               <StatusBadge status={item.aiGovernmentStatus} />
             </div>
+
+            {#if countdown}
+              <div class="rounded-md border px-2.5 py-2 text-xs flex items-center justify-between gap-2 {countdown.badgeClass}">
+                <span class="inline-flex items-center gap-1.5 font-semibold">
+                  <Clock class="h-3.5 w-3.5 shrink-0" />
+                  {countdown.label}
+                </span>
+                <span class="text-[11px] opacity-90">{countdown.sublabel}</span>
+              </div>
+            {/if}
 
             <div class="grid grid-cols-2 gap-2 text-xs">
               <div>
@@ -498,17 +730,18 @@
 
             <div class="pt-2 border-t border-border/60 flex flex-wrap items-center justify-between gap-2">
               <label
-                class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none px-2.5 py-1.5 rounded-md border transition-colors {shared
+                class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none px-2.5 py-1.5 rounded-md border transition-colors {savingShare ? 'opacity-60 pointer-events-none' : ''} {shared
                   ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                   : 'border-border bg-background text-muted-foreground hover:text-foreground'}"
               >
                 <input
                   type="checkbox"
                   checked={shared}
-                  onchange={() => toggleSharedToCustomer(item.applicationId)}
+                  disabled={savingShare}
+                  onchange={() => void toggleSharedToCustomer(item)}
                   class="h-3.5 w-3.5 rounded border-border accent-emerald-600 cursor-pointer"
                 />
-                <span>{shared ? 'Shared to Customer' : 'Shared to Customer'}</span>
+                <span>{savingShare ? 'Saving...' : 'Shared to Customer'}</span>
               </label>
 
               <div class="flex items-center gap-1.5">
@@ -556,14 +789,19 @@
               <th scope="col" class="px-5 py-4">Applicant Name</th>
               <th scope="col" class="px-5 py-4">Visa Package</th>
               <th scope="col" class="px-5 py-4">Checked by System</th>
+              {#if showDeadlineColumn}
+                <th scope="col" class="px-5 py-4">Print Deadline (30d)</th>
+              {/if}
               <th scope="col" class="px-5 py-4">Shared to Customer</th>
               <th scope="col" class="px-5 py-4 text-right">Actions</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-border">
             {#each data.items as item (item.applicationId)}
-              {@const shared = isSharedToCustomer(item.applicationId)}
+              {@const shared = Boolean(item.sharedToCustomer)}
+              {@const savingShare = Boolean(savingSharedIds[item.applicationId])}
               {@const isCopied = copiedId === item.applicationId}
+              {@const countdown = getPrintCountdown(item, nowMs)}
               <tr
                 onclick={() => goto(`/bookings/visas/${item.applicationId}`)}
                 class="hover:bg-muted/30 cursor-pointer transition-colors {shared ? 'bg-emerald-500/[0.03]' : ''}"
@@ -606,20 +844,44 @@
                   {/if}
                 </td>
 
+                {#if showDeadlineColumn}
+                  <td class="px-5 py-4 whitespace-nowrap">
+                    {#if countdown}
+                      <div class="inline-flex flex-col gap-0.5">
+                        <span class="inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-semibold {countdown.badgeClass}">
+                          <Clock class="h-3 w-3 shrink-0" />
+                          {countdown.label}
+                        </span>
+                        <span class="text-[11px] text-muted-foreground">{countdown.sublabel}</span>
+                      </div>
+                    {:else}
+                      <span class="text-xs text-muted-foreground">—</span>
+                    {/if}
+                  </td>
+                {/if}
+
                 <td class="px-5 py-4" onclick={(e) => e.stopPropagation()}>
-                  <label
-                    class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none px-2.5 py-1.5 rounded-md border transition-colors {shared
-                      ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground'}"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={shared}
-                      onchange={() => toggleSharedToCustomer(item.applicationId)}
-                      class="h-3.5 w-3.5 rounded border-border accent-emerald-600 cursor-pointer"
-                    />
-                    <span>{shared ? 'Shared' : 'Mark Shared'}</span>
-                  </label>
+                  <div class="flex flex-col gap-1">
+                    <label
+                      class="inline-flex items-center gap-2 text-xs font-medium cursor-pointer select-none px-2.5 py-1.5 rounded-md border transition-colors w-fit {savingShare ? 'opacity-60 pointer-events-none' : ''} {shared
+                        ? 'border-emerald-500/50 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-border bg-background text-muted-foreground hover:text-foreground'}"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={shared}
+                        disabled={savingShare}
+                        onchange={() => void toggleSharedToCustomer(item)}
+                        class="h-3.5 w-3.5 rounded border-border accent-emerald-600 cursor-pointer"
+                      />
+                      <span>{savingShare ? 'Saving...' : shared ? 'Shared' : 'Mark Shared'}</span>
+                    </label>
+                    {#if shared && item.sharedToCustomerAtUtc}
+                      <span class="text-[10px] text-muted-foreground">
+                        {formatDateTime(item.sharedToCustomerAtUtc)}
+                      </span>
+                    {/if}
+                  </div>
                 </td>
 
                 <td class="px-5 py-4 text-right whitespace-nowrap" onclick={(e) => e.stopPropagation()}>

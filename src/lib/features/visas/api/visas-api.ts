@@ -363,6 +363,10 @@ export interface AiTrackedVisaItemDto {
   lastAiCheckedAtUtc?: string | null;
   createdAtUtc?: string | null;
   applicantWithPassports?: string | null;
+  sharedToCustomer: boolean;
+  sharedToCustomerAtUtc?: string | null;
+  approvedAtUtc?: string | null;
+  printDeadlineUtc?: string | null;
 }
 
 export interface AiTrackedVisaSummaryCountsDto {
@@ -370,6 +374,15 @@ export interface AiTrackedVisaSummaryCountsDto {
   approvedCount: number;
   rejectedCount: number;
   printedCount?: number;
+  pendingPrintCount?: number;
+  sharedCount?: number;
+  expiringSoonCount?: number;
+}
+
+export interface UpdateVisaSharedToCustomerResponse {
+  applicationId: number;
+  sharedToCustomer: boolean;
+  sharedToCustomerAtUtc?: string | null;
 }
 
 export interface AiTrackedVisaListResponse {
@@ -397,6 +410,18 @@ export async function getSystemTrackedVisas(
       page: params.page ?? 1,
       pageSize: params.pageSize ?? 20
     },
+    signal
+  });
+}
+
+export async function updateVisaSharedToCustomer(
+  applicationId: number,
+  sharedToCustomer: boolean,
+  signal?: AbortSignal
+): Promise<UpdateVisaSharedToCustomerResponse> {
+  return apiFetch<UpdateVisaSharedToCustomerResponse>(`/api/sales/visas/${applicationId}/shared-to-customer`, {
+    method: 'PATCH',
+    body: JSON.stringify({ sharedToCustomer }),
     signal
   });
 }
