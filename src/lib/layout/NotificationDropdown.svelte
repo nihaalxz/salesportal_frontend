@@ -136,7 +136,7 @@
 
   function getStatusTone(status?: string): 'approved' | 'rejected' | 'info' {
     const normalized = (status || '').trim().toLowerCase().replace(/_/g, ' ');
-    if (normalized === 'success' || normalized === 'approved' || normalized === 'completed') {
+    if (normalized === 'success' || normalized === 'approved' || normalized === 'completed' || normalized === 'printed') {
       return 'approved';
     }
     if (
