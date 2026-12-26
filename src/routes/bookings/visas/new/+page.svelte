@@ -206,7 +206,7 @@
   }
 
   // Predefined options
-  const prefixes = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.'];
+  const prefixes = ['Mr.', 'Mrs.', 'Ms.', 'Master', 'Miss', 'Dr.', 'Prof.'];
   
   let suppliers = $state<{ id: number; name: string }[]>([]);
 

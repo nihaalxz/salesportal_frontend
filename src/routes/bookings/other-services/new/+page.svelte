@@ -86,7 +86,7 @@
   let pendingUploadBooking = $state<{ id: number; documentNumber: string } | null>(null);
   let retryingUpload = $state(false);
 
-  const prefixes = ['Mr.', 'Mrs.', 'Ms.', 'Dr.', 'Prof.'];
+  const prefixes = ['Mr.', 'Mrs.', 'Ms.', 'Master', 'Miss', 'Dr.', 'Prof.'];
 
   onMount(async () => {
     loadingHeads = true;
