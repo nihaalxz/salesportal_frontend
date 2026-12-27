@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { getHeads, getHeadsSummary, getHeadById, getHeadLedger, createHead } from './heads-api';
+import { getHeads, getHeadsSummary, getHeadById, getHeadLedger, createHead, lookupCombinedHeadOptions } from './heads-api';
 
 describe('Heads API Module', () => {
   const globalFetchMock = vi.fn();
@@ -140,5 +140,30 @@ describe('Heads API Module', () => {
       totalPositiveWallet: 50,
       totalNegativeWallet: -150
     });
+  });
+
+  it('should forward search query and limit in lookupCombinedHeadOptions', async () => {
+    globalFetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => [{ id: 10500, firstName: 'Nihaal', lastName: 'M', mobileNo: '74125893', wallet: 0 }]
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => [{ id: 77, firstName: 'Global', lastName: 'Travels', mobileNo: '33112233', wallet: 10 }]
+      } as Response);
+
+    const items = await lookupCombinedHeadOptions(undefined, 'nihaal', 100);
+
+    expect(globalFetchMock).toHaveBeenCalledTimes(2);
+    expect(globalFetchMock.mock.calls[0][0]).toContain('/api/sales/heads/lookup?search=nihaal&limit=100&type=customer');
+    expect(globalFetchMock.mock.calls[1][0]).toContain('/api/sales/heads/lookup?search=nihaal&limit=100&type=agent');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ id: 10500, type: 'customer' });
+    expect(items[1]).toMatchObject({ id: -77, type: 'agent' });
   });
 });

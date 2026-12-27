@@ -196,6 +196,7 @@
           id="receiptsHeadFilter"
           value={selectedHeadOptionId}
           heads={headOptions}
+          clientType="combined"
           loading={loadingHeads}
           placeholder="All Heads & Agents"
           onchange={(id) => handleHeadFilterChange(id)}

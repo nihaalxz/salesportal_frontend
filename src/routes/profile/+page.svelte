@@ -1179,6 +1179,7 @@
                       id="profitHeadFilterSelect"
                       placeholder="-- All Heads --"
                       heads={mergedHeadOptions}
+                      clientType="combined"
                       bind:value={selectedHeadOptionId}
                       loading={loadingHeads}
                     />

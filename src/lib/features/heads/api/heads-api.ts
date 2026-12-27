@@ -179,10 +179,14 @@ export async function lookupHeads(
  * Fetches combined Customer Heads (positive ids) and Agent Partners (negative ids)
  * for HeadSelect filter dropdowns across pages.
  */
-export async function lookupCombinedHeadOptions(signal?: AbortSignal): Promise<any[]> {
+export async function lookupCombinedHeadOptions(
+  signal?: AbortSignal,
+  search: string = '',
+  limit: number = 1000
+): Promise<any[]> {
   const [customers, agents] = await Promise.all([
-    lookupHeads('', 1000, 'customer', signal).catch(() => []),
-    lookupHeads('', 1000, 'agent', signal).catch(() => [])
+    lookupHeads(search, limit, 'customer', signal).catch(() => []),
+    lookupHeads(search, limit, 'agent', signal).catch(() => [])
   ]);
   const customerItems = (customers || []).map((c: any) => ({
     ...c,

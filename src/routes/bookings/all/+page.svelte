@@ -459,6 +459,7 @@
             id="allHeadFilterSelect"
             placeholder="-- All Heads --"
             heads={headOptions}
+            clientType="combined"
             value={selectedHeadOptionId}
             loading={loadingHeads}
             onchange={(optId) => handleHeadFilterChange(optId)}
