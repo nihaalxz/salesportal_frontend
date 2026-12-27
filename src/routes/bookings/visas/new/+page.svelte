@@ -101,6 +101,21 @@
     if (!countryId) return allVisaPackages;
     return allVisaPackages.filter(vp => vp.countryId === countryId);
   });
+
+  const BAHRAIN_PRICE_PRESETS = [
+    { value: 13, label: '13.000 BHD' },
+    { value: 50, label: '50.000 BHD' }
+  ] as const;
+
+  let isBahrainSelected = $derived.by(() => {
+    if (!countryId) return false;
+    const country = countries.find((c) => c.id === countryId);
+    if (!country) return false;
+    return (
+      country.code?.trim().toUpperCase() === 'BH' ||
+      (country.name ?? '').toLowerCase().includes('bahrain')
+    );
+  });
   
   let paymentMethod = $state('credit');
   let bankId = $state<number | null>(null);
@@ -693,7 +708,25 @@
 
                 <!-- Pricing -->
                 <div class="col-span-12 space-y-1.5">
-                  <label for="amount_{index}" class="text-[10px] font-semibold text-muted-foreground uppercase font-bold">Selling Price (BHD) *</label>
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label for="amount_{index}" class="text-[10px] font-semibold text-muted-foreground uppercase font-bold">Selling Price (BHD) *</label>
+                    {#if isBahrainSelected}
+                      <div class="flex items-center gap-1.5" role="group" aria-label="Bahrain selling price presets">
+                        {#each BAHRAIN_PRICE_PRESETS as preset (preset.value)}
+                          {@const isActive = applicant.amount !== '' && Number(applicant.amount) === preset.value}
+                          <button
+                            type="button"
+                            onclick={() => (applicant.amount = preset.value)}
+                            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer {isActive
+                              ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                              : 'bg-primary/5 text-primary border-primary/25 hover:bg-primary/15'}"
+                          >
+                            {preset.label}
+                          </button>
+                        {/each}
+                      </div>
+                    {/if}
+                  </div>
                   <Input 
                     id="amount_{index}"
                     type="number"

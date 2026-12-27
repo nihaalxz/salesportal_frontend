@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { 
   getVisaApplications, 
   createVisaBooking, 
-  lookupHeads 
+  lookupHeads,
+  getSystemTrackedVisas
 } from './visas-api';
 
 describe('Visas API Module', () => {
@@ -76,5 +77,27 @@ describe('Visas API Module', () => {
 
     const calledUrl = globalFetchMock.mock.calls[0][0] as string;
     expect(calledUrl).toContain('/api/sales/heads/lookup?search=jake&limit=15');
+  });
+
+  it('should format getSystemTrackedVisas with headId or agentId filters', async () => {
+    globalFetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ items: [], totalCount: 0, page: 1, pageSize: 20, totalPages: 1, operationsReachable: true, summary: { totalTracked: 0, approvedCount: 0, rejectedCount: 0 } })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ items: [], totalCount: 0, page: 1, pageSize: 20, totalPages: 1, operationsReachable: true, summary: { totalTracked: 0, approvedCount: 0, rejectedCount: 0 } })
+      } as Response);
+
+    await getSystemTrackedVisas({ aiStatus: 'Approved', headId: 42, page: 1, pageSize: 20 });
+    expect(globalFetchMock.mock.calls[0][0]).toContain('/api/sales/visas/system-tracked?aiStatus=Approved&headId=42&page=1&pageSize=20');
+
+    await getSystemTrackedVisas({ aiStatus: 'all', agentId: 77, page: 1, pageSize: 20 });
+    expect(globalFetchMock.mock.calls[1][0]).toContain('/api/sales/visas/system-tracked?aiStatus=all&agentId=77&page=1&pageSize=20');
   });
 });

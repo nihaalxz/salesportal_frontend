@@ -400,13 +400,15 @@ export type SystemTrackedVisaSummaryCountsDto = AiTrackedVisaSummaryCountsDto;
 export type SystemTrackedVisaListResponse = AiTrackedVisaListResponse;
 
 export async function getSystemTrackedVisas(
-  params: { aiStatus?: string; searchTerm?: string; page?: number; pageSize?: number } = {},
+  params: { aiStatus?: string; searchTerm?: string; headId?: number; agentId?: number; page?: number; pageSize?: number } = {},
   signal?: AbortSignal
 ): Promise<SystemTrackedVisaListResponse> {
   return apiFetch<SystemTrackedVisaListResponse>('/api/sales/visas/system-tracked', {
     params: {
       aiStatus: params.aiStatus || undefined,
       searchTerm: params.searchTerm || undefined,
+      headId: params.headId && params.headId > 0 ? params.headId : undefined,
+      agentId: params.agentId && params.agentId > 0 ? params.agentId : undefined,
       page: params.page ?? 1,
       pageSize: params.pageSize ?? 20
     },

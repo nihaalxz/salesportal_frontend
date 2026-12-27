@@ -4,9 +4,11 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import PageHeader from '$lib/components/PageHeader.svelte';
+  import HeadSelect from '$lib/components/HeadSelect.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
   import KpiCard from '$lib/features/dashboard/components/KpiCard.svelte';
   import { formatDateOnly, formatDateTime } from '$lib/formatters/date';
+  import { lookupCombinedHeadOptions } from '$lib/features/heads/api/heads-api';
   import {
     getSystemTrackedVisas,
     updateVisaSharedToCustomer,
@@ -49,7 +51,14 @@
   let pageSize = $derived(Number(page.url.searchParams.get('pageSize') || '20'));
   let activeTab = $derived<TrackedTab>(resolveTab(page.url.searchParams.get('status')));
   let searchTerm = $derived(page.url.searchParams.get('searchTerm') || '');
+  let headIdParam = $derived(Number(page.url.searchParams.get('headId') || '0'));
+  let agentIdParam = $derived(Number(page.url.searchParams.get('agentId') || '0'));
+  let selectedHeadOptionId = $derived(
+    headIdParam > 0 ? headIdParam : agentIdParam > 0 ? -agentIdParam : 0
+  );
 
+  let headOptions = $state<any[]>([]);
+  let loadingHeads = $state(false);
   let searchInput = $state(page.url.searchParams.get('searchTerm') || '');
   let loading = $state(true);
   let error = $state<any>(null);
@@ -66,10 +75,19 @@
   let nowMs = $state(Date.now());
   let timerInterval: ReturnType<typeof setInterval> | null = null;
 
-  onMount(() => {
+  onMount(async () => {
     timerInterval = setInterval(() => {
       nowMs = Date.now();
     }, 60_000);
+
+    loadingHeads = true;
+    try {
+      headOptions = await lookupCombinedHeadOptions();
+    } catch {
+      headOptions = [];
+    } finally {
+      loadingHeads = false;
+    }
   });
 
   onDestroy(() => {
@@ -283,6 +301,16 @@
     updateFilters({ status: tab, page: 1 });
   }
 
+  function handleHeadFilterChange(optionId: number) {
+    if (optionId > 0) {
+      updateFilters({ headId: optionId, agentId: undefined });
+    } else if (optionId < 0) {
+      updateFilters({ agentId: Math.abs(optionId), headId: undefined });
+    } else {
+      updateFilters({ headId: undefined, agentId: undefined });
+    }
+  }
+
   async function loadData() {
     if (abortController) abortController.abort();
     abortController = new AbortController();
@@ -294,6 +322,8 @@
         {
           aiStatus: activeTab,
           searchTerm: searchTerm || undefined,
+          headId: headIdParam > 0 ? headIdParam : undefined,
+          agentId: agentIdParam > 0 ? agentIdParam : undefined,
           page: currentPage,
           pageSize
         },
@@ -327,6 +357,8 @@
     void pageSize;
     void activeTab;
     void searchTerm;
+    void headIdParam;
+    void agentIdParam;
     void loadData();
     return () => {
       if (abortController) abortController.abort();
@@ -608,23 +640,36 @@
             placeholder="Search Document No., Head, Applicant, or Visa Package..."
             value={searchInput}
             oninput={(e) => handleSearchInput(e.currentTarget.value)}
-            class="w-full text-xs bg-background border border-border rounded pl-9 pr-3 py-2 text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
+            class="w-full h-9 text-xs bg-background border border-border rounded-lg pl-9 pr-3 text-foreground focus:outline-none focus:ring-1 focus:ring-primary/40"
           />
         </div>
       </div>
 
-      {#if searchTerm}
+      <div class="w-full sm:w-72 space-y-1 relative z-30">
+        <label for="systemTrackedHeadFilter" class="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">Filter by Head</label>
+        <HeadSelect
+          id="systemTrackedHeadFilter"
+          value={selectedHeadOptionId}
+          heads={headOptions}
+          clientType="combined"
+          loading={loadingHeads}
+          placeholder="All Heads & Agents"
+          onchange={(id) => handleHeadFilterChange(id)}
+        />
+      </div>
+
+      {#if searchTerm || selectedHeadOptionId !== 0}
         <Button
           type="button"
           variant="ghost"
           size="sm"
           onclick={() => {
             searchInput = '';
-            updateFilters({ searchTerm: undefined });
+            updateFilters({ searchTerm: undefined, headId: undefined, agentId: undefined });
           }}
-          class="text-xs cursor-pointer self-start sm:self-end"
+          class="text-xs cursor-pointer self-start sm:self-end h-9"
         >
-          Clear Search
+          Clear Filters
         </Button>
       {/if}
     </div>
