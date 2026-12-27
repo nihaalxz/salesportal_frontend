@@ -627,7 +627,7 @@
 {/if}
 
 <!-- Search Bar -->
-<Card class="bg-card border-border mb-6">
+<Card class="bg-card border-border mb-6 overflow-visible relative z-30">
   <CardContent class="p-4">
     <div class="flex flex-col sm:flex-row gap-3 sm:items-end justify-between">
       <div class="flex-1 space-y-1">

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { dev } from '$app/environment';
   import { page } from '$app/stores';
   import PageHeader from '$lib/components/PageHeader.svelte';
@@ -113,6 +113,12 @@
   let selectedSummary = $state<EmailMessageSummary | null>(null);
   let selectedDetail = $state<EmailMessageDetail | null>(null);
   let loadingDetail = $state(false);
+
+  let messagesAbortController: AbortController | null = null;
+  let messagesRequestSeq = 0;
+  let detailAbortController: AbortController | null = null;
+  let detailRequestSeq = 0;
+  let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   // Compose / Reply / Draft Modal State
   let showCompose = $state(false);
@@ -275,10 +281,10 @@
         smtpUseSsl = accountStatus.companyMailDefaults.smtpUseSsl;
       }
       if (accountStatus?.isConnected) {
+        await loadMessages(1);
+        await refreshFolders();
         if (dev) {
-          await Promise.all([refreshFolders(), loadMessages(1), refreshSignatures()]);
-        } else {
-          await Promise.all([refreshFolders(), loadMessages(1)]);
+          await refreshSignatures();
         }
       } else if (dev) {
         await refreshSignatures();
@@ -299,6 +305,12 @@
     loadAccountAndMailbox(Number.isFinite(urlAccountId) && urlAccountId > 0 ? urlAccountId : null);
   });
 
+  onDestroy(() => {
+    messagesAbortController?.abort();
+    detailAbortController?.abort();
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+  });
+
   async function switchAccount(accountId: number) {
     if (switchingAccount || selectedAccountId === accountId) return;
     switchingAccount = true;
@@ -307,11 +319,14 @@
     selectedDetail = null;
     searchQuery = '';
     activeFolder = 'inbox';
+    messagesAbortController?.abort();
+    detailAbortController?.abort();
     try {
       accountStatus = await setDefaultEmailAccount(accountId);
       selectedAccountId = accountStatus.activeAccountId ?? accountId;
       showToast(`Switched to ${accountStatus.emailAddress}`);
-      await Promise.all([refreshFolders(), loadMessages(1)]);
+      await loadMessages(1);
+      await refreshFolders();
     } catch (err: any) {
       mailError = err?.detail || err?.message || 'Failed to switch email account.';
     } finally {
@@ -375,7 +390,8 @@
       selectedDetail = null;
       searchQuery = '';
       showToast(`Connected ${accountStatus.emailAddress}!`);
-      await Promise.all([refreshFolders(), loadMessages(1)]);
+      await loadMessages(1);
+      await refreshFolders();
     } catch (err: any) {
       accountError = err?.detail || err?.message || 'Failed to connect. Please check your email, password, and server settings.';
     } finally {
@@ -413,40 +429,70 @@
   }
 
   async function loadMessages(targetPage = 1) {
+    messagesAbortController?.abort();
+    const controller = new AbortController();
+    messagesAbortController = controller;
+    const reqSeq = ++messagesRequestSeq;
+
     loadingMessages = true;
     mailError = '';
     currentPage = targetPage;
     try {
-      const res = await listEmailMessages({
-        folder: activeFolder,
-        page: currentPage,
-        pageSize,
-        q: searchQuery,
-        accountId: selectedAccountId
-      });
+      const res = await listEmailMessages(
+        {
+          folder: activeFolder,
+          page: currentPage,
+          pageSize,
+          q: searchQuery,
+          accountId: selectedAccountId
+        },
+        controller.signal
+      );
+      if (reqSeq !== messagesRequestSeq || controller.signal.aborted) return;
       messages = res.items;
       totalCount = res.totalCount;
       hasMore = res.hasMore;
     } catch (err: any) {
-      mailError = err?.detail || err?.message || 'Failed to load emails.';
+      if (reqSeq !== messagesRequestSeq || err?.name === 'AbortError') return;
+      mailError = err?.name === 'TimeoutError'
+        ? 'Mail server timed out while loading messages. Please retry.'
+        : (err?.detail || err?.message || 'Failed to load emails.');
     } finally {
-      loadingMessages = false;
+      if (reqSeq === messagesRequestSeq) {
+        loadingMessages = false;
+      }
     }
+  }
+
+  function handleSearchChange(val: string) {
+    searchQuery = val;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = setTimeout(() => {
+      loadMessages(1);
+    }, 350);
   }
 
   function selectFolder(folder: EmailFolder) {
     activeFolder = folder;
     selectedSummary = null;
     selectedDetail = null;
+    detailAbortController?.abort();
+    detailRequestSeq++;
     loadMessages(1);
   }
 
   async function openMessage(msg: EmailMessageSummary) {
+    detailAbortController?.abort();
+    const controller = new AbortController();
+    detailAbortController = controller;
+    const reqSeq = ++detailRequestSeq;
+
     selectedSummary = msg;
     loadingDetail = true;
     selectedDetail = null;
     try {
-      const detail = await getEmailMessage(activeFolder, msg.id, true, selectedAccountId);
+      const detail = await getEmailMessage(activeFolder, msg.id, true, selectedAccountId, controller.signal);
+      if (reqSeq !== detailRequestSeq || controller.signal.aborted) return;
       selectedDetail = detail;
 
       // If opening a Draft, open it directly in Compose modal
@@ -461,9 +507,14 @@
         refreshFolders();
       }
     } catch (err: any) {
-      mailError = err?.detail || err?.message || 'Failed to load email content.';
+      if (reqSeq !== detailRequestSeq || err?.name === 'AbortError') return;
+      mailError = err?.name === 'TimeoutError'
+        ? 'Mail server timed out while loading email.'
+        : (err?.detail || err?.message || 'Failed to load email content.');
     } finally {
-      loadingDetail = false;
+      if (reqSeq === detailRequestSeq) {
+        loadingDetail = false;
+      }
     }
   }
 
@@ -605,9 +656,15 @@
       });
       showCompose = false;
       showToast('Email sent successfully!');
-      await Promise.all([refreshFolders(), loadMessages(currentPage)]);
+      // Refresh mailbox independently so a transient read failure never marks the sent email as failed.
+      await loadMessages(currentPage);
+      await refreshFolders();
     } catch (err: any) {
-      composeError = err?.detail || err?.message || 'Failed to send email.';
+      if (showCompose) {
+        composeError = err?.name === 'TimeoutError'
+          ? 'Mail server timed out while sending. Please check Sent before retrying.'
+          : (err?.detail || err?.message || 'Failed to send email.');
+      }
     } finally {
       sendingEmail = false;
     }
@@ -658,14 +715,33 @@
   }
 
   async function toggleRead(msg: EmailMessageSummary) {
-    const next = !msg.isRead;
+    const prev = msg.isRead;
+    const next = !prev;
     msg.isRead = next;
     messages = [...messages];
     if (selectedDetail && selectedDetail.id === msg.id) {
       selectedDetail = { ...selectedDetail, isRead: next };
     }
-    await updateEmailFlags(activeFolder, msg.id, { isRead: next }, selectedAccountId);
-    refreshFolders();
+    try {
+      await updateEmailFlags(activeFolder, msg.id, { isRead: next }, selectedAccountId);
+      refreshFolders();
+    } catch (err: any) {
+      msg.isRead = prev;
+      messages = [...messages];
+      if (selectedDetail && selectedDetail.id === msg.id) {
+        selectedDetail = { ...selectedDetail, isRead: prev };
+      }
+      mailError = err?.detail || err?.message || 'Failed to update read status.';
+    }
+  }
+
+  async function handleDownloadAttachment(att: { id: string; fileName: string }) {
+    if (!selectedDetail) return;
+    try {
+      await downloadEmailAttachment(activeFolder, selectedDetail.id, att.id, att.fileName, selectedAccountId);
+    } catch (err: any) {
+      mailError = err?.detail || err?.message || 'Failed to download attachment.';
+    }
   }
 
   async function handleDelete(msg: EmailMessageSummary, e?: Event) {
@@ -682,7 +758,8 @@
         selectedDetail = null;
         selectedSummary = null;
       }
-      await Promise.all([refreshFolders(), loadMessages(currentPage)]);
+      await loadMessages(currentPage);
+      await refreshFolders();
     } catch (err: any) {
       mailError = err?.detail || err?.message || 'Delete failed.';
     }
@@ -975,9 +1052,20 @@
 {:else}
   <!-- ─── Connected Gmail-Style Workspace ─── -->
   {#if mailError}
-    <Alert.Root variant="destructive" class="mb-4">
-      <AlertCircle class="h-4 w-4" />
-      <Alert.Description class="text-xs">{mailError}</Alert.Description>
+    <Alert.Root variant="destructive" class="mb-4 flex items-center justify-between gap-3">
+      <div class="flex items-center gap-2">
+        <AlertCircle class="h-4 w-4 shrink-0" />
+        <Alert.Description class="text-xs">{mailError}</Alert.Description>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="h-7 text-xs shrink-0 bg-background"
+        onclick={() => { loadMessages(currentPage); refreshFolders(); }}
+      >
+        Retry
+      </Button>
     </Alert.Root>
   {/if}
 
@@ -1060,10 +1148,21 @@
           <Input
             type="text"
             placeholder="Search {activeFolder}..."
-            bind:value={searchQuery}
-            onkeydown={(e) => { if (e.key === 'Enter') loadMessages(1); }}
-            class="h-8 text-xs pl-8"
+            value={searchQuery}
+            oninput={(e) => handleSearchChange((e.currentTarget as HTMLInputElement).value)}
+            onkeydown={(e) => { if (e.key === 'Enter') { if (searchDebounceTimer) clearTimeout(searchDebounceTimer); loadMessages(1); } }}
+            class="h-8 text-xs pl-8 pr-7"
           />
+          {#if searchQuery}
+            <button
+              type="button"
+              onclick={() => { searchQuery = ''; if (searchDebounceTimer) clearTimeout(searchDebounceTimer); loadMessages(1); }}
+              class="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
+              aria-label="Clear search"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          {/if}
         </div>
         <Button variant="outline" size="icon" class="h-8 w-8 shrink-0" onclick={() => loadMessages(currentPage)} title="Refresh">
           <RefreshCw class="h-3.5 w-3.5 {loadingMessages ? 'animate-spin' : ''}" />
@@ -1214,7 +1313,7 @@
             {#each selectedDetail.attachments as att}
               <button
                 type="button"
-                onclick={() => downloadEmailAttachment(activeFolder, selectedDetail!.id, att.id, att.fileName, selectedAccountId)}
+                onclick={() => handleDownloadAttachment(att)}
                 class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-background border border-border hover:border-primary text-xs font-medium cursor-pointer"
               >
                 <Download class="h-3 w-3 text-primary" />

@@ -1,5 +1,35 @@
 import { apiFetch, DEFAULT_BASE_URL } from '$lib/api/client';
+import { parseProblemDetails } from '$lib/api/problem-details';
 import { getStoredToken } from '$lib/auth/session';
+
+const EMAIL_REQUEST_TIMEOUT_MS = 45_000;
+
+function withTimeoutSignal(callerSignal?: AbortSignal, timeoutMs = EMAIL_REQUEST_TIMEOUT_MS): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('Mail server request timed out.', 'TimeoutError'));
+  }, timeoutMs);
+
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      callerSignal?.removeEventListener('abort', onCallerAbort);
+    }
+  };
+}
 
 export type EmailFolder = 'inbox' | 'starred' | 'sent' | 'drafts' | 'trash';
 
@@ -100,16 +130,28 @@ export interface EmailMessageDetail {
   attachments: EmailAttachment[];
 }
 
-export async function getEmailAccountStatus(accountId?: number | null): Promise<EmailAccountStatus> {
-  return apiFetch<EmailAccountStatus>('/api/sales/email/account', {
-    params: accountId ? { accountId } : undefined
-  });
+export async function getEmailAccountStatus(accountId?: number | null, signal?: AbortSignal): Promise<EmailAccountStatus> {
+  const { signal: reqSignal, cleanup } = withTimeoutSignal(signal);
+  try {
+    return await apiFetch<EmailAccountStatus>('/api/sales/email/account', {
+      params: accountId ? { accountId } : undefined,
+      signal: reqSignal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export async function setDefaultEmailAccount(accountId: number): Promise<EmailAccountStatus> {
-  return apiFetch<EmailAccountStatus>(`/api/sales/email/account/${accountId}/default`, {
-    method: 'POST'
-  });
+  const { signal, cleanup } = withTimeoutSignal();
+  try {
+    return await apiFetch<EmailAccountStatus>(`/api/sales/email/account/${accountId}/default`, {
+      method: 'POST',
+      signal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export async function startGoogleEmailOAuth(frontendOrigin: string): Promise<{ authUrl: string }> {
@@ -119,10 +161,16 @@ export async function startGoogleEmailOAuth(frontendOrigin: string): Promise<{ a
 }
 
 export async function connectImapEmailAccount(payload: ConnectImapAccountPayload): Promise<EmailAccountStatus> {
-  return apiFetch<EmailAccountStatus>('/api/sales/email/account/imap', {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  });
+  const { signal, cleanup } = withTimeoutSignal();
+  try {
+    return await apiFetch<EmailAccountStatus>('/api/sales/email/account/imap', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export async function disconnectEmailAccount(accountId?: number | null): Promise<void> {
@@ -132,10 +180,16 @@ export async function disconnectEmailAccount(accountId?: number | null): Promise
   });
 }
 
-export async function getEmailFolders(accountId?: number | null): Promise<EmailFoldersCount> {
-  return apiFetch<EmailFoldersCount>('/api/sales/email/folders', {
-    params: accountId ? { accountId } : undefined
-  });
+export async function getEmailFolders(accountId?: number | null, signal?: AbortSignal): Promise<EmailFoldersCount> {
+  const { signal: reqSignal, cleanup } = withTimeoutSignal(signal);
+  try {
+    return await apiFetch<EmailFoldersCount>('/api/sales/email/folders', {
+      params: accountId ? { accountId } : undefined,
+      signal: reqSignal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export async function listEmailMessages(params: {
@@ -144,22 +198,34 @@ export async function listEmailMessages(params: {
   pageSize?: number;
   q?: string;
   accountId?: number | null;
-}): Promise<EmailMessageListResponse> {
-  return apiFetch<EmailMessageListResponse>('/api/sales/email/messages', {
-    params: {
-      folder: params.folder,
-      page: params.page ?? 1,
-      pageSize: params.pageSize ?? 25,
-      q: params.q?.trim() || undefined,
-      accountId: params.accountId ?? undefined
-    }
-  });
+}, signal?: AbortSignal): Promise<EmailMessageListResponse> {
+  const { signal: reqSignal, cleanup } = withTimeoutSignal(signal);
+  try {
+    return await apiFetch<EmailMessageListResponse>('/api/sales/email/messages', {
+      params: {
+        folder: params.folder,
+        page: params.page ?? 1,
+        pageSize: params.pageSize ?? 25,
+        q: params.q?.trim() || undefined,
+        accountId: params.accountId ?? undefined
+      },
+      signal: reqSignal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
-export async function getEmailMessage(folder: string, messageId: string, markAsRead = true, accountId?: number | null): Promise<EmailMessageDetail> {
-  return apiFetch<EmailMessageDetail>(`/api/sales/email/messages/${encodeURIComponent(folder)}/${encodeURIComponent(messageId)}`, {
-    params: { markAsRead, accountId: accountId ?? undefined }
-  });
+export async function getEmailMessage(folder: string, messageId: string, markAsRead = true, accountId?: number | null, signal?: AbortSignal): Promise<EmailMessageDetail> {
+  const { signal: reqSignal, cleanup } = withTimeoutSignal(signal);
+  try {
+    return await apiFetch<EmailMessageDetail>(`/api/sales/email/messages/${encodeURIComponent(folder)}/${encodeURIComponent(messageId)}`, {
+      params: { markAsRead, accountId: accountId ?? undefined },
+      signal: reqSignal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export async function downloadEmailAttachment(folder: string, messageId: string, attachmentId: string, fileName: string, accountId?: number | null): Promise<void> {
@@ -168,20 +234,30 @@ export async function downloadEmailAttachment(folder: string, messageId: string,
   const qs = accountId ? `?accountId=${encodeURIComponent(String(accountId))}` : '';
   const url = `${base}api/sales/email/messages/${encodeURIComponent(folder)}/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}${qs}`;
 
-  const res = await fetch(url, {
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
-  });
-  if (!res.ok) throw new Error('Failed to download attachment.');
+  const { signal, cleanup } = withTimeoutSignal();
+  try {
+    const res = await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal
+    });
+    if (!res.ok) {
+      let body: any = null;
+      try { body = await res.json(); } catch { }
+      throw parseProblemDetails(res.status, body);
+    }
 
-  const blob = await res.blob();
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(blobUrl);
+    const blob = await res.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(blobUrl);
+  } finally {
+    cleanup();
+  }
 }
 
 export async function sendEmailMessage(data: {
@@ -211,11 +287,17 @@ export async function sendEmailMessage(data: {
     form.append('attachments', file);
   }
 
-  await apiFetch('/api/sales/email/messages/send', {
-    method: 'POST',
-    body: form,
-    params: data.accountId ? { accountId: data.accountId } : undefined
-  });
+  const { signal, cleanup } = withTimeoutSignal(undefined, 60_000);
+  try {
+    await apiFetch('/api/sales/email/messages/send', {
+      method: 'POST',
+      body: form,
+      params: data.accountId ? { accountId: data.accountId } : undefined,
+      signal
+    });
+  } finally {
+    cleanup();
+  }
 }
 
 export async function saveEmailDraft(data: {
