@@ -65,6 +65,9 @@
       case 'govt_portal_processing':
       case 'govt portal processing':
         return { variant: 'warning' as const, label: 'Govt Portal Processing' };
+      case 'needs_correction':
+      case 'needs correction':
+        return { variant: 'warning' as const, label: 'Needs Correction' };
       case 'reject_pending':
       case 'reject pending':
         return { variant: 'warning' as const, label: 'Reject Pending' };
