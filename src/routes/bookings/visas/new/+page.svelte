@@ -102,19 +102,26 @@
     return allVisaPackages.filter(vp => vp.countryId === countryId);
   });
 
-  const BAHRAIN_PRICE_PRESETS = [
+  type PricePreset = { readonly value: number; readonly label: string };
+
+  const BAHRAIN_PRICE_PRESETS: readonly PricePreset[] = [
     { value: 13, label: '13.000 BHD' },
     { value: 50, label: '50.000 BHD' }
-  ] as const;
+  ];
 
-  let isBahrainSelected = $derived.by(() => {
-    if (!countryId) return false;
+  const QATAR_PRICE_PRESETS: readonly PricePreset[] = [
+    { value: 8, label: '8.000 BHD' }
+  ];
+
+  let sellingPricePresets = $derived.by<readonly PricePreset[]>(() => {
+    if (!countryId) return [];
     const country = countries.find((c) => c.id === countryId);
-    if (!country) return false;
-    return (
-      country.code?.trim().toUpperCase() === 'BH' ||
-      (country.name ?? '').toLowerCase().includes('bahrain')
-    );
+    if (!country) return [];
+    const code = country.code?.trim().toUpperCase();
+    const name = (country.name ?? '').toLowerCase();
+    if (code === 'BH' || name.includes('bahrain')) return BAHRAIN_PRICE_PRESETS;
+    if (code === 'QA' || name.includes('qatar')) return QATAR_PRICE_PRESETS;
+    return [];
   });
   
   let paymentMethod = $state('credit');
@@ -710,9 +717,9 @@
                 <div class="col-span-12 space-y-1.5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <label for="amount_{index}" class="text-[10px] font-semibold text-muted-foreground uppercase font-bold">Selling Price (BHD) *</label>
-                    {#if isBahrainSelected}
-                      <div class="flex items-center gap-1.5" role="group" aria-label="Bahrain selling price presets">
-                        {#each BAHRAIN_PRICE_PRESETS as preset (preset.value)}
+                    {#if sellingPricePresets.length > 0}
+                      <div class="flex items-center gap-1.5" role="group" aria-label="Selling price presets">
+                        {#each sellingPricePresets as preset (preset.value)}
                           {@const isActive = applicant.amount !== '' && Number(applicant.amount) === preset.value}
                           <button
                             type="button"

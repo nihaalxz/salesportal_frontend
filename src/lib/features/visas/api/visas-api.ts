@@ -367,6 +367,9 @@ export interface AiTrackedVisaItemDto {
   sharedToCustomerAtUtc?: string | null;
   approvedAtUtc?: string | null;
   printDeadlineUtc?: string | null;
+  headMobileNo?: string | null;
+  headId?: number | null;
+  agentId?: number | null;
 }
 
 export interface AiTrackedVisaSummaryCountsDto {

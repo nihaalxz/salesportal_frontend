@@ -31,6 +31,7 @@
     Clock,
     Copy,
     Eye,
+    MessageCircle,
     Printer,
     RefreshCw,
     Search,
@@ -242,6 +243,48 @@
       `Head Name: ${item.headName}`,
       `Status: ${item.aiGovernmentStatus}`
     ].join('\n');
+  }
+
+  function resolveHeadMobile(item: SystemTrackedVisaItemDto): string | null {
+    const direct = item.headMobileNo?.trim();
+    if (direct) return direct;
+
+    if (headOptions.length > 0) {
+      let matchedHead: any = null;
+      if (item.headId && item.headId > 0) {
+        matchedHead = headOptions.find((h) => h.id === item.headId);
+      } else if (item.agentId && item.agentId > 0) {
+        matchedHead = headOptions.find((h) => h.id === -item.agentId!);
+      }
+      if (!matchedHead && item.headName) {
+        const targetName = item.headName.trim().toLowerCase();
+        const isAgentRow = item.clientType?.toLowerCase() === 'agent';
+        const normalizeCandidate = (s: string) =>
+          (isAgentRow ? s.replace(/\s*·\s*agent$/i, '') : s).trim().toLowerCase();
+
+        matchedHead = headOptions.find((h) => {
+          if (isAgentRow && h.type !== 'agent') return false;
+          if (!isAgentRow && h.type === 'agent') return false;
+          const full = normalizeCandidate(`${h.firstName || ''} ${h.lastName || ''}`);
+          const company = (h.companyName || '').trim().toLowerCase();
+          return full === targetName || company === targetName;
+        });
+      }
+      const fallbackMob = matchedHead?.mobileNo?.trim();
+      if (fallbackMob) return fallbackMob;
+    }
+
+    return null;
+  }
+
+  function buildWhatsAppSendUrl(item: SystemTrackedVisaItemDto): string | null {
+    const raw = resolveHeadMobile(item);
+    if (!raw) return null;
+    let digits = raw.replace(/[^\d]/g, '');
+    if (digits.startsWith('00')) digits = digits.slice(2);
+    if (!digits) return null;
+    const text = buildCopyText(item);
+    return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
   }
 
   async function copyVisaSummary(item: SystemTrackedVisaItemDto) {
@@ -731,6 +774,7 @@
         {@const savingShare = Boolean(savingSharedIds[item.applicationId])}
         {@const isCopied = copiedId === item.applicationId}
         {@const countdown = getPrintCountdown(item, nowMs)}
+        {@const whatsappUrl = buildWhatsAppSendUrl(item)}
         <Card class="border {shared ? 'border-emerald-500/40 bg-emerald-500/[0.03]' : 'border-border bg-card'}">
           <CardContent class="p-4 space-y-3">
             <div class="flex items-start justify-between gap-2">
@@ -790,6 +834,31 @@
               </label>
 
               <div class="flex items-center gap-1.5">
+                {#if whatsappUrl}
+                  <a
+                    href={whatsappUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium transition-colors"
+                    title={`Send details to ${item.headName} via WhatsApp`}
+                  >
+                    <MessageCircle class="h-3.5 w-3.5" />
+                    <span>WhatsApp</span>
+                  </a>
+                {:else}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled
+                    class="h-8 text-xs gap-1.5 opacity-50 cursor-not-allowed"
+                    title="Head WhatsApp / mobile number not available"
+                  >
+                    <MessageCircle class="h-3.5 w-3.5" />
+                    <span>WhatsApp</span>
+                  </Button>
+                {/if}
+
                 <Button
                   type="button"
                   size="sm"
@@ -847,6 +916,7 @@
               {@const savingShare = Boolean(savingSharedIds[item.applicationId])}
               {@const isCopied = copiedId === item.applicationId}
               {@const countdown = getPrintCountdown(item, nowMs)}
+              {@const whatsappUrl = buildWhatsAppSendUrl(item)}
               <tr
                 onclick={() => goto(`/bookings/visas/${item.applicationId}`)}
                 class="hover:bg-muted/30 cursor-pointer transition-colors {shared ? 'bg-emerald-500/[0.03]' : ''}"
@@ -931,6 +1001,31 @@
 
                 <td class="px-5 py-4 text-right whitespace-nowrap" onclick={(e) => e.stopPropagation()}>
                   <div class="inline-flex items-center justify-end gap-1.5">
+                    {#if whatsappUrl}
+                      <a
+                        href={whatsappUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-md border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium transition-colors"
+                        title={`Send details to ${item.headName} via WhatsApp`}
+                      >
+                        <MessageCircle class="h-3.5 w-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                    {:else}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled
+                        class="h-8 text-xs gap-1.5 opacity-50 cursor-not-allowed"
+                        title="Head WhatsApp / mobile number not available"
+                      >
+                        <MessageCircle class="h-3.5 w-3.5" />
+                        <span>WhatsApp</span>
+                      </Button>
+                    {/if}
+
                     <Button
                       type="button"
                       size="sm"
