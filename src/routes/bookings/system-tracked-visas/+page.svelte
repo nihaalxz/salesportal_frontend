@@ -6,6 +6,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
+  import GroupVisaBadge from '$lib/components/GroupVisaBadge.svelte';
   import KpiCard from '$lib/features/dashboard/components/KpiCard.svelte';
   import { formatDateOnly, formatDateTime } from '$lib/formatters/date';
   import { lookupCombinedHeadOptions } from '$lib/features/heads/api/heads-api';
@@ -783,7 +784,15 @@
                 onclick={() => goto(`/bookings/visas/${item.applicationId}`)}
                 class="text-left cursor-pointer"
               >
-                <span class="font-mono text-xs font-bold text-primary block">{item.documentNumber}</span>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <span class="font-mono text-xs font-bold text-primary">{item.documentNumber}</span>
+                  <GroupVisaBadge
+                    isGroupVisa={item.isGroupVisa}
+                    groupTotalCount={item.groupTotalCount}
+                    groupSequence={item.groupSequence}
+                    applicantCount={item.applicantCount}
+                  />
+                </div>
                 <span class="text-sm font-semibold text-foreground block mt-0.5">{item.applicantWithPassports || item.applicantNames}</span>
               </button>
               <StatusBadge status={item.aiGovernmentStatus} />
@@ -922,7 +931,15 @@
                 class="hover:bg-muted/30 cursor-pointer transition-colors {shared ? 'bg-emerald-500/[0.03]' : ''}"
               >
                 <td class="px-5 py-4">
-                  <span class="font-mono text-xs font-semibold text-foreground block">{item.documentNumber}</span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-mono text-xs font-semibold text-foreground">{item.documentNumber}</span>
+                    <GroupVisaBadge
+                      isGroupVisa={item.isGroupVisa}
+                      groupTotalCount={item.groupTotalCount}
+                      groupSequence={item.groupSequence}
+                      applicantCount={item.applicantCount}
+                    />
+                  </div>
                   {#if item.createdAtUtc}
                     <span class="text-[11px] text-muted-foreground font-mono block mt-0.5">{formatDateOnly(item.createdAtUtc)}</span>
                   {/if}

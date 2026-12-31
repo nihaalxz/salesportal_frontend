@@ -16,6 +16,10 @@ export interface UnifiedBookingSummary {
   payableAmount: number;
   travelOrEventDate?: string | null;
   createdAt?: string | null;
+  visaGroupId?: string | null;
+  groupTotalCount?: number | null;
+  groupSequence?: number | null;
+  isGroupVisa?: boolean;
 }
 
 export interface UnifiedBookingPagedResponse {

@@ -4,6 +4,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
+  import GroupVisaBadge from '$lib/components/GroupVisaBadge.svelte';
   import TexasAiAssistantDrawer from '$lib/features/visas/components/TexasAiAssistantDrawer.svelte';
   import { formatDateOnly, formatDateTime } from '$lib/formatters/date';
   import { getVisaApplications, type VisaApplicationSummary } from '$lib/features/visas/api/visas-api';
@@ -292,7 +293,15 @@
               >
                 <!-- Booking Ref, Entry Date & Processing Info -->
                 <td class="px-6 py-4">
-                  <span class="font-mono text-xs font-semibold text-foreground block">{booking.documentNumber}</span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-mono text-xs font-semibold text-foreground">{booking.documentNumber}</span>
+                    <GroupVisaBadge
+                      isGroupVisa={booking.isGroupVisa}
+                      groupTotalCount={booking.groupTotalCount}
+                      groupSequence={booking.groupSequence}
+                      applicantCount={booking.applicantCount}
+                    />
+                  </div>
                   <span class="text-[11px] text-muted-foreground block font-mono mt-0.5">{formatDateOnly(booking.createdAt)}</span>
                   {#if booking.assignedOperatorName}
                     <div class="mt-1 text-[10px] font-mono">

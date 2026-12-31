@@ -4,6 +4,7 @@
   import PageHeader from '$lib/components/PageHeader.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
+  import GroupVisaBadge from '$lib/components/GroupVisaBadge.svelte';
   import { getVisaApplicationById, getVisaCountries, getVisaPackages, reuploadVisaDocuments, type VisaApplicationDetail, type VisaCountryMaster, type VisaPackageMaster, type ApplicantDocReuploadPayload } from '$lib/features/visas/api/visas-api';
   import LiveVisaCheckModal from '$lib/features/visas/components/LiveVisaCheckModal.svelte';
   import TexasAiAssistantDrawer from '$lib/features/visas/components/TexasAiAssistantDrawer.svelte';
@@ -367,6 +368,12 @@
                 </span>
               {/if}
               <StatusBadge status={booking.processingStatus} />
+              <GroupVisaBadge
+                isGroupVisa={booking.isGroupVisa}
+                groupTotalCount={booking.groupTotalCount}
+                groupSequence={booking.groupSequence}
+                applicantCount={booking.applicants?.length}
+              />
             </div>
           </div>
         </CardHeader>
@@ -435,6 +442,13 @@
               <span class="font-mono font-bold text-emerald-800 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/50 px-2.5 py-1 rounded-md border border-emerald-300/60 dark:border-emerald-800/60 inline-block text-xs">
                 {maskTrackingId(govtVisaTrackingId)}
               </span>
+            </div>
+          {/if}
+
+          {#if booking.narration}
+            <div class="sm:col-span-2 pt-2 border-t border-border/50">
+              <span class="text-xs font-semibold text-amber-700 dark:text-amber-300 block mb-1">Narration / Operator Note</span>
+              <p class="text-sm text-foreground bg-amber-500/10 border border-amber-500/25 rounded-md p-2.5 whitespace-pre-wrap">{booking.narration}</p>
             </div>
           {/if}
         </CardContent>
@@ -519,6 +533,57 @@
                 <p class="text-foreground bg-muted/10 p-2.5 rounded whitespace-pre-wrap">{booking.refundNote}</p>
               </div>
             {/if}
+          </CardContent>
+        </Card>
+      {/if}
+
+      {#if booking.groupSiblings && booking.groupSiblings.length > 1}
+        <Card class="bg-card border-violet-500/25">
+          <CardHeader class="pb-2">
+            <CardTitle class="text-base flex items-center gap-2">
+              <Users class="h-4 w-4 text-violet-600 dark:text-violet-400" />
+              <span>Group Visa Entries ({booking.groupSiblings.length})</span>
+              <GroupVisaBadge
+                isGroupVisa={booking.isGroupVisa}
+                groupTotalCount={booking.groupTotalCount}
+                groupSequence={booking.groupSequence}
+              />
+            </CardTitle>
+            <CardDescription>Individual visa bookings submitted together under the same head, country, and package.</CardDescription>
+          </CardHeader>
+          <CardContent class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            {#each booking.groupSiblings as sibling (sibling.id)}
+              {@const isCurrent = sibling.id === booking.id}
+              <button
+                type="button"
+                onclick={() => !isCurrent && goto(`/bookings/visas/${sibling.id}`)}
+                disabled={isCurrent}
+                class="text-left p-2.5 rounded-lg border transition-colors flex items-center justify-between gap-2 {isCurrent
+                  ? 'border-violet-500/50 bg-violet-500/10 cursor-default'
+                  : 'border-border bg-background hover:bg-muted/40 cursor-pointer'}"
+              >
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-mono text-xs font-bold text-foreground">{sibling.documentNumber}</span>
+                    {#if sibling.groupSequence && booking.groupTotalCount}
+                      <span class="text-[10px] font-semibold text-violet-700 dark:text-violet-300">({sibling.groupSequence}/{booking.groupTotalCount})</span>
+                    {/if}
+                    {#if isCurrent}
+                      <span class="text-[10px] font-bold uppercase text-primary">Current</span>
+                    {/if}
+                  </div>
+                  <span class="text-xs text-muted-foreground block truncate mt-0.5">
+                    {sibling.applicantName || 'Applicant'}{sibling.passportNo ? ` · ${sibling.passportNo}` : ''}
+                  </span>
+                </div>
+                <div class="text-right shrink-0 space-y-0.5">
+                  <StatusBadge status={sibling.processingStatus} />
+                  <span class="block font-mono text-[11px] font-semibold text-foreground">
+                    <MoneyDisplay amount={sibling.payableAmount} />
+                  </span>
+                </div>
+              </button>
+            {/each}
           </CardContent>
         </Card>
       {/if}

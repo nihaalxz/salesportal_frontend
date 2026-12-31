@@ -6,6 +6,7 @@
   import HeadSelect from '$lib/components/HeadSelect.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import StatusBadge from '$lib/components/StatusBadge.svelte';
+  import GroupVisaBadge from '$lib/components/GroupVisaBadge.svelte';
   import { lookupHeads } from '$lib/features/heads/api/heads-api';
   import { formatDateOnly } from '$lib/formatters/date';
   import {
@@ -570,7 +571,16 @@
                 class="hover:bg-muted/30 cursor-pointer transition-colors"
               >
                 <td class="px-5 py-3.5">
-                  <span class="font-mono text-xs font-semibold text-foreground block">{booking.documentNumber || `#${booking.id}`}</span>
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="font-mono text-xs font-semibold text-foreground">{booking.documentNumber || `#${booking.id}`}</span>
+                    {#if booking.serviceType === 'visas'}
+                      <GroupVisaBadge
+                        isGroupVisa={booking.isGroupVisa}
+                        groupTotalCount={booking.groupTotalCount}
+                        groupSequence={booking.groupSequence}
+                      />
+                    {/if}
+                  </div>
                   <span class="text-[11px] text-muted-foreground block font-mono mt-0.5">
                     {formatDateOnly(booking.createdAt)}
                   </span>

@@ -2,15 +2,56 @@ import { apiFetch, DEFAULT_BASE_URL } from '$lib/api/client';
 import { getStoredToken } from '$lib/auth/session';
 import type { components } from '$lib/api/generated/api-types';
 
+export interface VisaGroupSibling {
+  id: number;
+  documentNumber: string;
+  groupSequence?: number | null;
+  applicantName?: string | null;
+  passportNo?: string | null;
+  processingStatus: string;
+  payableAmount: number;
+}
+
 export type VisaApplicationSummary = components['schemas']['VisaApplicationSummaryResponse'] & {
   applicantNames?: string | null;
   countryName?: string | null;
   country?: string | null;
+  narration?: string | null;
+  visaGroupId?: string | null;
+  groupTotalCount?: number | null;
+  groupSequence?: number | null;
+  isGroupVisa?: boolean;
 };
 export type VisaApplicationSummaryPagedList = components['schemas']['VisaApplicationSummaryResponsePagedResponse'];
-export type VisaApplicationDetail = components['schemas']['VisaApplicationDetailResponse'];
-export type CreateVisaRequest = components['schemas']['CreateVisaBookingRequest'];
-export type VisaBookingResponse = components['schemas']['VisaBookingResponse'];
+export type VisaApplicationDetail = components['schemas']['VisaApplicationDetailResponse'] & {
+  narration?: string | null;
+  visaGroupId?: string | null;
+  groupTotalCount?: number | null;
+  groupSequence?: number | null;
+  isGroupVisa?: boolean;
+  groupSiblings?: VisaGroupSibling[];
+};
+export type CreateVisaApplicantRequest = components['schemas']['VisaApplicantRequest'] & {
+  narration?: string | null;
+};
+export type CreateVisaRequest = Omit<components['schemas']['CreateVisaBookingRequest'], 'applicants'> & {
+  narration?: string | null;
+  applicants: CreateVisaApplicantRequest[];
+};
+export type VisaBookingResponse = (components['schemas']['VisaBookingResponse'] extends Record<string, any> ? components['schemas']['VisaBookingResponse'] : {}) & {
+  id: number;
+  documentNumber: string;
+  narration?: string | null;
+  visaGroupId?: string | null;
+  groupTotalCount?: number | null;
+  groupSequence?: number | null;
+};
+export interface BulkVisaBookingResponse {
+  visaGroupId?: string | null;
+  totalCreated: number;
+  totalPayableAmount: number;
+  bookings: VisaBookingResponse[];
+}
 export type HeadLookup = components['schemas']['HeadLookupResponse'];
 
 /**
@@ -49,6 +90,24 @@ export async function createVisaBooking(
   signal?: AbortSignal
 ): Promise<VisaBookingResponse> {
   return apiFetch<VisaBookingResponse>('/api/sales/bookings/visas', {
+    method: 'POST',
+    headers: {
+      'Idempotency-Key': idempotencyKey
+    },
+    body: JSON.stringify(request),
+    signal
+  });
+}
+
+/**
+ * Creates individual visa bookings (one document number per applicant) in one atomic batch.
+ */
+export async function createVisaBookingsBulk(
+  request: CreateVisaRequest,
+  idempotencyKey: string,
+  signal?: AbortSignal
+): Promise<BulkVisaBookingResponse> {
+  return apiFetch<BulkVisaBookingResponse>('/api/sales/bookings/visas/bulk', {
     method: 'POST',
     headers: {
       'Idempotency-Key': idempotencyKey
@@ -370,6 +429,10 @@ export interface AiTrackedVisaItemDto {
   headMobileNo?: string | null;
   headId?: number | null;
   agentId?: number | null;
+  visaGroupId?: string | null;
+  groupTotalCount?: number | null;
+  groupSequence?: number | null;
+  isGroupVisa?: boolean;
 }
 
 export interface AiTrackedVisaSummaryCountsDto {

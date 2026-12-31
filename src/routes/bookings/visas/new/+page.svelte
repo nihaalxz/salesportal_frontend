@@ -6,11 +6,15 @@
   import CustomerAccountWidget from '$lib/features/customer-accounts/components/CustomerAccountWidget.svelte';
   import MoneyDisplay from '$lib/components/MoneyDisplay.svelte';
   import PassportScanButton from '$lib/components/PassportScanButton.svelte';
-  import type { PassportOcrResult } from '$lib/features/ocr/api/passport-ocr-api';
+  import GroupVisaBadge from '$lib/components/GroupVisaBadge.svelte';
+  import { extractPassportData, type PassportOcrResult } from '$lib/features/ocr/api/passport-ocr-api';
+  import { compressUploadImage, formatBytes } from '$lib/utils/file-compression';
   import {
     createVisaBooking,
+    createVisaBookingsBulk,
     getVisaCountries,
     getVisaPackages,
+    type VisaBookingResponse,
     type VisaCountryMaster,
     type VisaPackageMaster,
     type HeadLookup
@@ -30,7 +34,9 @@
     UserCheck,
     Plus,
     Trash2,
-    FileText
+    FileText,
+    ScanLine,
+    CopyCheck
   } from 'lucide-svelte';
   import { onMount } from 'svelte';
 
@@ -51,6 +57,7 @@
     passportFile?: File | null;
     bankStatementFile?: File | null;
     iqamaHotelFile?: File | null;
+    narration: string;
   }
 
   let applicantKeyCounter = 0;
@@ -71,7 +78,8 @@
       isInhouse: true,
       passportFile: null,
       bankStatementFile: null,
-      iqamaHotelFile: null
+      iqamaHotelFile: null,
+      narration: ''
     };
   }
 
@@ -142,8 +150,13 @@
 
   let submitting = $state(false);
   let successMsg = $state('');
+  let createdBookingsSummary = $state<VisaBookingResponse[]>([]);
   let errorMsg = $state('');
   let validationErrors = $state<Record<string, string[]>>({});
+  let bulkScanInput = $state<HTMLInputElement | null>(null);
+  let bulkScanning = $state(false);
+  let bulkScanProgress = $state('');
+  let bulkScanNotice = $state('');
 
   onMount(async () => {
     loadingHeads = true;
@@ -208,10 +221,55 @@
   }
 
   // Reactive calculations
+  const MAX_BATCH_RAW_BYTES = 70 * 1024 * 1024; // ~93 MB after Base64 encoding (safely under 100 MB server/proxy limit)
+  let originalBytesSaved = $state(0);
+  let totalRawUploadBytes = $derived(
+    applicants.reduce(
+      (sum, a) =>
+        sum +
+        (a.passportFile?.size ?? 0) +
+        (a.iqamaHotelFile?.size ?? 0) +
+        (a.bankStatementFile?.size ?? 0),
+      0
+    )
+  );
+  let estimatedPayloadBytes = $derived(Math.ceil(totalRawUploadBytes * 1.34));
+  let isOverUploadLimit = $derived(totalRawUploadBytes > MAX_BATCH_RAW_BYTES);
+
   let totalAmount = $derived(applicants.reduce((sum, a) => sum + (Number(a.amount) || 0), 0));
   let totalSupplierCost = $derived(applicants.reduce((sum, a) => sum + (a.isInhouse ? 0 : a.expectedSupplierCost), 0));
   let totalProfit = $derived(applicants.reduce((sum, a) => sum + (a.isInhouse ? 0 : Math.max(0, (Number(a.amount) || 0) - a.expectedSupplierCost)), 0));
   let anyExternal = $derived(applicants.some(a => !a.isInhouse));
+
+  async function compressForAttachment(file: File): Promise<File> {
+    const compressed = await compressUploadImage(file, {
+      maxDimension: 1600,
+      quality: 0.80,
+      minSizeBytes: 200 * 1024
+    });
+    if (compressed.size < file.size) {
+      originalBytesSaved += file.size - compressed.size;
+    }
+    return compressed;
+  }
+
+  async function attachApplicantFile(
+    index: number,
+    field: 'passportFile' | 'iqamaHotelFile' | 'bankStatementFile',
+    file: File | null
+  ) {
+    if (!applicants[index]) return;
+    if (!file) {
+      applicants[index][field] = null;
+      return;
+    }
+    const prepared = await compressForAttachment(file);
+    if (!applicants[index]) return;
+    applicants[index][field] = prepared;
+    if (field === 'passportFile') {
+      syncPassportFileInput(index, prepared);
+    }
+  }
 
   function selectHead(head: HeadLookup) {
     headId = head.id ?? null;
@@ -227,17 +285,113 @@
     }
   }
 
+  function syncPassportFileInput(idx: number, file: File) {
+    if (typeof document !== 'undefined' && typeof DataTransfer !== 'undefined') {
+      const input = document.getElementById(`passFile_${idx}`) as HTMLInputElement | null;
+      if (input) {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        input.files = dt.files;
+      }
+    }
+  }
+
+  function applyPriceToAll(sourceAmount: number | '') {
+    if (sourceAmount === '' || Number(sourceAmount) <= 0) return;
+    const val = Number(sourceAmount);
+    applicants = applicants.map(a => ({ ...a, amount: val }));
+  }
+
+  function isApplicantBlank(a: ApplicantInput): boolean {
+    return (
+      !a.passportFile &&
+      !a.fName.trim() &&
+      !a.lName.trim() &&
+      !a.passportNo.trim() &&
+      !a.dob &&
+      !a.nationality.trim()
+    );
+  }
+
+  async function handleBulkPassportFiles(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const chosenFiles = input.files ? Array.from(input.files) : [];
+    input.value = '';
+    if (chosenFiles.length === 0) return;
+
+    bulkScanning = true;
+    bulkScanNotice = '';
+    let ocrWarnings = 0;
+
+    for (let idx = 0; idx < chosenFiles.length; idx++) {
+      const rawFile = chosenFiles[idx];
+      bulkScanProgress = `Compressing & scanning passport ${idx + 1} of ${chosenFiles.length}...`;
+
+      const file = await compressForAttachment(rawFile);
+
+      let ocr: PassportOcrResult | null = null;
+      try {
+        ocr = await extractPassportData(file);
+      } catch {
+        ocrWarnings++;
+      }
+
+      const blankIndex = applicants.findIndex(isApplicantBlank);
+      let targetIndex: number;
+      if (blankIndex !== -1) {
+        targetIndex = blankIndex;
+        const target = applicants[targetIndex];
+        if (ocr?.prefix) target.prefix = ocr.prefix;
+        if (ocr?.firstName) target.fName = ocr.firstName;
+        if (ocr?.lastName) target.lName = ocr.lastName;
+        if (ocr?.dateOfBirth) target.dob = ocr.dateOfBirth;
+        if (ocr?.nationality) target.nationality = ocr.nationality;
+        if (ocr?.passportNumber) target.passportNo = ocr.passportNumber;
+        target.passportFile = file;
+      } else {
+        const nextApp = createEmptyApplicant();
+        if (ocr?.prefix) nextApp.prefix = ocr.prefix;
+        if (ocr?.firstName) nextApp.fName = ocr.firstName;
+        if (ocr?.lastName) nextApp.lName = ocr.lastName;
+        if (ocr?.dateOfBirth) nextApp.dob = ocr.dateOfBirth;
+        if (ocr?.nationality) nextApp.nationality = ocr.nationality;
+        if (ocr?.passportNumber) nextApp.passportNo = ocr.passportNumber;
+        if (applicants[0]?.amount !== '' && Number(applicants[0]?.amount) > 0) {
+          nextApp.amount = Number(applicants[0].amount);
+        }
+        nextApp.passportFile = file;
+        applicants = [...applicants, nextApp];
+        targetIndex = applicants.length - 1;
+      }
+
+      const resolvedIdx = targetIndex;
+      setTimeout(() => syncPassportFileInput(resolvedIdx, file), 0);
+    }
+
+    bulkScanning = false;
+    bulkScanProgress = '';
+    bulkScanNotice =
+      ocrWarnings > 0
+        ? `Added ${chosenFiles.length} passport(s); ${ocrWarnings} file(s) could not be auto-read and can be filled manually.`
+        : `Scanned & added ${chosenFiles.length} passport(s) successfully.`;
+  }
+
   // Predefined options
   const prefixes = ['Mr.', 'Mrs.', 'Ms.', 'Master', 'Miss', 'Dr.', 'Prof.'];
   
   let suppliers = $state<{ id: number; name: string }[]>([]);
 
-  function fileToBase64(file: File): Promise<string> {
+  async function fileToBase64(file: File): Promise<string> {
+    const prepared = await compressUploadImage(file, {
+      maxDimension: 1600,
+      quality: 0.80,
+      minSizeBytes: 200 * 1024
+    });
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = error => reject(error);
-      reader.readAsDataURL(file);
+      reader.readAsDataURL(prepared);
     });
   }
 
@@ -246,6 +400,7 @@
     submitting = true;
     errorMsg = '';
     successMsg = '';
+    createdBookingsSummary = [];
     validationErrors = {};
 
     // Basic frontend checks
@@ -289,6 +444,12 @@
       });
     }
 
+    if (isOverUploadLimit) {
+      errorMsg = `Attached files exceed the 70 MB per-batch raw limit (est. ${formatBytes(estimatedPayloadBytes)} encoded). Split into smaller batches or compress large PDFs.`;
+      submitting = false;
+      return;
+    }
+
     if (Object.keys(errors).length > 0) {
       validationErrors = errors;
       submitting = false;
@@ -313,7 +474,8 @@
         bankDoc: a.bankStatementFile ? await fileToBase64(a.bankStatementFile) : null,
         amount: Number(a.amount) || 0,
         expectedSupplierCost: a.isInhouse ? 0 : a.expectedSupplierCost,
-        isInhouse: a.isInhouse
+        isInhouse: a.isInhouse,
+        narration: a.narration.trim() || null
       }))
     );
 
@@ -337,10 +499,19 @@
     };
 
     try {
-      const response = await createVisaBooking(request, getFreshIdempotencyKey());
-      const docNo = response.documentNumber;
-      if (headId) customerAccountStore.invalidate(headId);
-      successMsg = `Visa application ${docNo} successfully created! Ready for next entry.`;
+      if (applicants.length > 1) {
+        const bulkRes = await createVisaBookingsBulk(request, getFreshIdempotencyKey());
+        createdBookingsSummary = bulkRes.bookings || [];
+        const docNumbers = createdBookingsSummary.map(b => b.documentNumber).join(', ');
+        if (headId) customerAccountStore.invalidate(headId);
+        successMsg = `Group Visa (${bulkRes.totalCreated} individual entries) created: ${docNumbers}`;
+      } else {
+        const response = await createVisaBooking(request, getFreshIdempotencyKey());
+        createdBookingsSummary = [response];
+        const docNo = response.documentNumber;
+        if (headId) customerAccountStore.invalidate(headId);
+        successMsg = `Visa application ${docNo} successfully created! Ready for next entry.`;
+      }
 
       // Reset visa fields while preserving customer head selection
       countryId = null;
@@ -350,6 +521,8 @@
       bankName = '';
       supplierId = null;
       applicants = [createEmptyApplicant()];
+      originalBytesSaved = 0;
+      bulkScanNotice = '';
       clearFileInputs();
       validationErrors = {};
       errorMsg = '';
@@ -405,7 +578,26 @@
     <Alert.Root class="border-success/30 bg-success/10 text-success dark:border-success/20 dark:bg-success/5 dark:text-success-foreground">
       <UserCheck class="h-5 w-5 text-success" />
       <Alert.Title>Success</Alert.Title>
-      <Alert.Description class="mt-2 text-sm">{successMsg}</Alert.Description>
+      <Alert.Description class="mt-2 text-sm space-y-2">
+        <p>{successMsg}</p>
+        {#if createdBookingsSummary.length > 0}
+          <div class="flex flex-wrap gap-2 pt-1">
+            {#each createdBookingsSummary as created (created.id)}
+              <a
+                href={`/bookings/visas/${created.id}`}
+                class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-success/40 bg-background/80 text-xs font-mono font-semibold text-foreground hover:bg-background transition-colors"
+              >
+                <span>{created.documentNumber}</span>
+                {#if created.groupSequence && created.groupTotalCount && created.groupTotalCount > 1}
+                  <span class="text-[10px] font-sans font-bold text-violet-700 dark:text-violet-300">
+                    Group {created.groupSequence}/{created.groupTotalCount}
+                  </span>
+                {/if}
+              </a>
+            {/each}
+          </div>
+        {/if}
+      </Alert.Description>
     </Alert.Root>
   {/if}
 
@@ -547,21 +739,68 @@
 
       <!-- Applicants List Card -->
       <Card class="bg-card">
-        <CardHeader class="pb-3 flex flex-row items-center justify-between">
+        <CardHeader class="pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <CardTitle class="text-base">Visa Applicants</CardTitle>
-            <CardDescription>Enter traveler personal info and selling amounts.</CardDescription>
+            <div class="flex items-center gap-2 flex-wrap">
+              <CardTitle class="text-base">Visa Applicants ({applicants.length})</CardTitle>
+              {#if applicants.length > 1}
+                <GroupVisaBadge isGroupVisa={true} groupTotalCount={applicants.length} />
+              {/if}
+            </div>
+            <CardDescription>
+              Add 1 or multiple travelers under the same head, country &amp; package. Each applicant receives an individual document number.
+            </CardDescription>
           </div>
-          <Button onclick={addApplicant} type="button" variant="outline" size="sm" class="hidden gap-1">
-            <Plus class="h-3.5 w-3.5" />
-            <span>Add Applicant</span>
-          </Button>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <input
+              bind:this={bulkScanInput}
+              type="file"
+              multiple
+              accept=".jpg,.jpeg,.png,.webp,.pdf"
+              class="hidden"
+              onchange={handleBulkPassportFiles}
+            />
+            <Button
+              onclick={() => bulkScanInput?.click()}
+              type="button"
+              variant="secondary"
+              size="sm"
+              class="gap-1.5 cursor-pointer"
+              disabled={bulkScanning}
+            >
+              {#if bulkScanning}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+                <span>{bulkScanProgress || 'Scanning...'}</span>
+              {:else}
+                <ScanLine class="h-3.5 w-3.5 text-primary" />
+                <span>Scan Multiple Passports</span>
+              {/if}
+            </Button>
+            <Button onclick={addApplicant} type="button" variant="outline" size="sm" class="gap-1 cursor-pointer">
+              <Plus class="h-3.5 w-3.5" />
+              <span>Add Applicant</span>
+            </Button>
+          </div>
         </CardHeader>
         <CardContent class="space-y-6 divide-y divide-border">
+          {#if bulkScanNotice}
+            <div class="rounded-md border border-primary/25 bg-primary/5 px-3 py-2 text-xs font-medium text-foreground">
+              {bulkScanNotice}
+            </div>
+          {/if}
           {#each applicants as applicant, index (applicant._key)}
             <div class="pt-4 first:pt-0 space-y-4">
               <div class="flex items-center justify-between">
-                <span class="text-xs font-bold text-primary">Applicant #{index + 1}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-xs font-bold text-primary">Applicant #{index + 1}</span>
+                  {#if applicants.length > 1}
+                    <GroupVisaBadge
+                      isGroupVisa={true}
+                      groupSequence={index + 1}
+                      groupTotalCount={applicants.length}
+                    />
+                  {/if}
+                </div>
                 {#if applicants.length > 1}
                   <Button onclick={() => removeApplicant(index)} type="button" variant="ghost" size="icon" class="h-7 w-7 text-destructive hover:bg-destructive/10">
                     <Trash2 class="h-3.5 w-3.5" />
@@ -572,22 +811,14 @@
               <PassportScanButton
                 label="Scan & Attach Passport"
                 file={applicant.passportFile}
-                onExtract={(ocr: PassportOcrResult, file: File) => {
+                onExtract={async (ocr: PassportOcrResult, file: File) => {
                   if (ocr.prefix) applicant.prefix = ocr.prefix;
                   if (ocr.firstName) applicant.fName = ocr.firstName;
                   if (ocr.lastName) applicant.lName = ocr.lastName;
                   if (ocr.dateOfBirth) applicant.dob = ocr.dateOfBirth;
                   if (ocr.nationality) applicant.nationality = ocr.nationality;
                   if (ocr.passportNumber) applicant.passportNo = ocr.passportNumber;
-                  applicant.passportFile = file;
-                  if (typeof document !== 'undefined' && typeof DataTransfer !== 'undefined') {
-                    const input = document.getElementById(`passFile_${index}`) as HTMLInputElement | null;
-                    if (input) {
-                      const dt = new DataTransfer();
-                      dt.items.add(file);
-                      input.files = dt.files;
-                    }
-                  }
+                  await attachApplicantFile(index, 'passportFile', file);
                 }}
               />
 
@@ -675,13 +906,14 @@
                     class="w-full text-xs bg-background border border-border rounded px-3 py-1.5 text-foreground file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-primary/10 file:text-primary file:cursor-pointer"
                     onchange={(e) => {
                       const files = e.currentTarget.files;
-                      if (files && files.length > 0) {
-                        applicant.iqamaHotelFile = files[0];
-                      } else {
-                        applicant.iqamaHotelFile = null;
-                      }
+                      void attachApplicantFile(index, 'iqamaHotelFile', files && files.length > 0 ? files[0] : null);
                     }}
                   />
+                  {#if applicant.iqamaHotelFile}
+                    <p class="text-[10px] text-muted-foreground font-mono truncate">
+                      {applicant.iqamaHotelFile.name} ({formatBytes(applicant.iqamaHotelFile.size)})
+                    </p>
+                  {/if}
                 </div>
 
                 <!-- Contact details -->
@@ -717,22 +949,35 @@
                 <div class="col-span-12 space-y-1.5">
                   <div class="flex flex-wrap items-center justify-between gap-2">
                     <label for="amount_{index}" class="text-[10px] font-semibold text-muted-foreground uppercase font-bold">Selling Price (BHD) *</label>
-                    {#if sellingPricePresets.length > 0}
-                      <div class="flex items-center gap-1.5" role="group" aria-label="Selling price presets">
-                        {#each sellingPricePresets as preset (preset.value)}
-                          {@const isActive = applicant.amount !== '' && Number(applicant.amount) === preset.value}
-                          <button
-                            type="button"
-                            onclick={() => (applicant.amount = preset.value)}
-                            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer {isActive
-                              ? 'bg-primary text-primary-foreground border-primary shadow-xs'
-                              : 'bg-primary/5 text-primary border-primary/25 hover:bg-primary/15'}"
-                          >
-                            {preset.label}
-                          </button>
-                        {/each}
-                      </div>
-                    {/if}
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      {#if sellingPricePresets.length > 0}
+                        <div class="flex items-center gap-1.5" role="group" aria-label="Selling price presets">
+                          {#each sellingPricePresets as preset (preset.value)}
+                            {@const isActive = applicant.amount !== '' && Number(applicant.amount) === preset.value}
+                            <button
+                              type="button"
+                              onclick={() => (applicant.amount = preset.value)}
+                              class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer {isActive
+                                ? 'bg-primary text-primary-foreground border-primary shadow-xs'
+                                : 'bg-primary/5 text-primary border-primary/25 hover:bg-primary/15'}"
+                            >
+                              {preset.label}
+                            </button>
+                          {/each}
+                        </div>
+                      {/if}
+                      {#if applicants.length > 1 && index === 0 && applicant.amount !== '' && Number(applicant.amount) > 0}
+                        <button
+                          type="button"
+                          onclick={() => applyPriceToAll(applicant.amount)}
+                          class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border border-violet-500/35 bg-violet-500/10 text-violet-700 dark:text-violet-300 hover:bg-violet-500/20 transition-colors cursor-pointer"
+                          title="Copy this selling price to all applicants (each remains editable)"
+                        >
+                          <CopyCheck class="h-3 w-3" />
+                          <span>Apply {Number(applicant.amount).toFixed(3)} to all</span>
+                        </button>
+                      {/if}
+                    </div>
                   </div>
                   <Input 
                     id="amount_{index}"
@@ -762,14 +1007,15 @@
                       class="w-full text-xs bg-background border border-border rounded px-3 py-1.5 text-foreground file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-primary/10 file:text-primary file:cursor-pointer"
                       onchange={(e) => {
                         const files = e.currentTarget.files;
-                        if (files && files.length > 0) {
-                          applicant.passportFile = files[0];
-                        } else {
-                          applicant.passportFile = null;
-                        }
+                        void attachApplicantFile(index, 'passportFile', files && files.length > 0 ? files[0] : null);
                       }}
                       required
                     />
+                    {#if applicant.passportFile}
+                      <p class="text-[10px] text-muted-foreground font-mono">
+                        {applicant.passportFile.name} ({formatBytes(applicant.passportFile.size)})
+                      </p>
+                    {/if}
                     {#if validationErrors[`applicants_${index}_passportFile`]}
                       <p class="text-[10px] text-destructive">{validationErrors[`applicants_${index}_passportFile`][0]}</p>
                     {/if}
@@ -787,18 +1033,52 @@
                       class="w-full text-xs bg-background border border-border rounded px-3 py-1.5 text-foreground file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-[10px] file:font-semibold file:bg-primary/10 file:text-primary file:cursor-pointer"
                       onchange={(e) => {
                         const files = e.currentTarget.files;
-                        if (files && files.length > 0) {
-                          applicant.bankStatementFile = files[0];
-                        } else {
-                          applicant.bankStatementFile = null;
-                        }
+                        void attachApplicantFile(index, 'bankStatementFile', files && files.length > 0 ? files[0] : null);
                       }}
                     />
+                    {#if applicant.bankStatementFile}
+                      <p class="text-[10px] text-muted-foreground font-mono">
+                        {applicant.bankStatementFile.name} ({formatBytes(applicant.bankStatementFile.size)})
+                      </p>
+                    {/if}
                   </div>
+                </div>
+
+                <!-- Per-applicant Narration / Operator Note -->
+                <div class="col-span-12 space-y-1.5 border-t border-border pt-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <label for="narration_{index}" class="text-[10px] font-semibold text-muted-foreground uppercase">
+                      Narration / Operator Note <span class="font-normal normal-case text-muted-foreground/80">(Optional — visible to Operations)</span>
+                    </label>
+                    <span class="text-[10px] font-mono text-muted-foreground">{applicant.narration.length}/1000</span>
+                  </div>
+                  <textarea
+                    id="narration_{index}"
+                    rows={2}
+                    maxlength={1000}
+                    bind:value={applicant.narration}
+                    placeholder="e.g. Family visa — attached parents documents, special note for Applicant #{index + 1}..."
+                    class="w-full text-xs bg-background border border-border rounded px-3 py-2 text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-1 focus:ring-primary/40 resize-y"
+                  ></textarea>
+                  {#if validationErrors[`applicants_${index}_narration`]}
+                    <p class="text-[10px] text-destructive">{validationErrors[`applicants_${index}_narration`][0]}</p>
+                  {/if}
                 </div>
               </div>
             </div>
           {/each}
+
+          <div class="pt-4 flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs text-muted-foreground">
+              {applicants.length > 1
+                ? `${applicants.length} individual visa entries will be generated and badged as Group 1/${applicants.length} .. ${applicants.length}/${applicants.length}.`
+                : 'Need to add more travelers under the same head, country & package?'}
+            </span>
+            <Button onclick={addApplicant} type="button" variant="outline" size="sm" class="gap-1.5 cursor-pointer">
+              <Plus class="h-3.5 w-3.5" />
+              <span>Add Another Applicant</span>
+            </Button>
+          </div>
         </CardContent>
       </Card>
     </div>
@@ -838,6 +1118,30 @@
             <CustomerAccountWidget headId={clientType === 'customer' ? headId : agentId} headType={clientType === 'agent' ? 'Agent' : 'Customer'} />
           </div>
 
+          <!-- Group / Batch Summary -->
+          <div class="rounded-lg border border-border bg-muted/20 p-3 space-y-2 text-xs">
+            <div class="flex items-center justify-between">
+              <span class="text-muted-foreground font-medium">Applicants / Entries</span>
+              <div class="flex items-center gap-1.5">
+                <span class="font-mono font-bold text-foreground">{applicants.length}</span>
+                {#if applicants.length > 1}
+                  <GroupVisaBadge isGroupVisa={true} groupTotalCount={applicants.length} />
+                {/if}
+              </div>
+            </div>
+            {#if isOverUploadLimit}
+              <div class="flex items-center justify-between pt-1 border-t border-border/60 text-destructive font-semibold">
+                <span>Upload Limit Exceeded</span>
+                <span class="font-mono">{formatBytes(totalRawUploadBytes)} / 70 MB</span>
+              </div>
+            {/if}
+            <div class="flex items-center justify-between pt-1 border-t border-border/60">
+              <span class="text-muted-foreground font-medium">Total Selling Amount</span>
+              <span class="font-mono font-bold text-sm text-foreground">
+                <MoneyDisplay amount={totalAmount} />
+              </span>
+            </div>
+          </div>
 
           <!-- Form submit button -->
           <Button 
@@ -845,14 +1149,14 @@
             id="submitVisaBookingBtn"
             type="submit" 
             class="w-full mt-4 gap-1.5" 
-            disabled={submitting || (clientType === 'customer' && !headId)}
+            disabled={submitting || bulkScanning || isOverUploadLimit || (clientType === 'customer' && !headId)}
           >
             {#if submitting}
               <Loader2 class="h-4 w-4 animate-spin" />
-              <span>Submitting...</span>
+              <span>{applicants.length > 1 ? `Creating ${applicants.length} Entries...` : 'Submitting...'}</span>
             {:else}
               <Save class="h-4 w-4" />
-              <span>Save Booking</span>
+              <span>{applicants.length > 1 ? `Save Group Booking (${applicants.length} Visas)` : 'Save Booking'}</span>
             {/if}
           </Button>
         </CardContent>
